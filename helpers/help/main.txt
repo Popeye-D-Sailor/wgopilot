@@ -1,0 +1,48 @@
+==========================================
+ HELP: Cockpit Dashboard
+==========================================
+ QUICK START - OUTBOUND VPN:
+   1. Wizard (4 -> P) or .conf/.ovpn (3).
+   2A. NordVPN/Surfshark/Mullvad/PIA:
+       100% auto WG (no .conf); Pick
+       City (2 or @) and Connect (1).
+   2B. Proton VPN® (Hybrid Model):
+       Live API browse + portal .conf WG
+       (SRP-6a/2FA) or Vault OVPN .ovpn.
+   2C. Static Config Mode: Connect your
+       profile directly in Configs (3).
+   *  Tip: ? -> G (Glossary), T (Fixes).
+
+ QUICK START - INBOUND SERVER (HOME):
+   1. Open Hangar (6) or Wizard (4 -> 4).
+   2. Add Peer + scan QR; arm Away Mode
+      (6 -> 13) before traveling.
+
+ 4-GROUP COCKPIT MENU (1-9):
+   * 1-4 Flight: VPN, Dest, Configs, Wiz
+   * 5-6 Access: Split-Tunnel, Server
+   * 7-8 Health: Diagnostics, Maint
+   * 9/?/0 Syst: Settings, Help, Exit
+   * Runway (VPN):
+     Clear (< 180s) | Closed
+   * [A] Cabin Seal & [B] Gate Select
+   * [G] Group (7) & [@] Quick Alias
+   * [W] Standby [I] Server [O] OVPN
+   * Quick Row (V / C / R / J):
+     V) Leak Test   C) Self-Analyzer
+     R) Speed Test  J) Related Tools
+   * More Keys:
+     P) Providers   /) Search
+     U) Update      D) Dismiss Advisory
+
+ PRACTICAL TIPS:
+   * Enter '00' from any sub-menu to
+     jump straight back to Cockpit.
+   * Submenus: 0) Previous Menu (or
+     Enter/q); 'J' opens Related Tools.
+   * Run 'wgopilot -h' (or ? -> 1)
+     for one-shot SSH CLI commands.
+------------------------------------------
+OpenWrt® (SPI, Inc.) & LuCI (Apache)
+WireGuard® (Donenfeld) | OpenVPN® (Inc.)
+==========================================

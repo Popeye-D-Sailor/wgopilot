@@ -1,0 +1,29 @@
+==========================================
+ HELP: Port Forwarding Manager
+==========================================
+ SUMMARY:
+   * Dynamic VPN Port Forwarding:
+     Requests an open incoming public
+     port from your VPN gateway.
+   * Proton VPN® NAT-PMP:
+     Uses RFC 6886 NAT-PMP UDP/TCP port
+     leases on 10.2.0.1:5351 (60s TTL,
+     refreshed every 45s by daemon).
+   * PIA® HTTPS REST API (:19999):
+     Uses gateway /getSignature and
+     /bindPort (:19999) with cached
+     auth & auto Vault refresh.
+   * Dynamic Firewall Redirection:
+     Incoming VPN traffic forwards to
+     your chosen LAN IP (PC, NAS, P2P)
+     or router-hosted service.
+
+ TIPS:
+   * Fixes incoming peer connections for
+     P2P, BitTorrent, game servers,
+     and self-hosted services.
+   * Connect to a P2P / Port-Forward
+     server before requesting a port.
+   * On server switch, wgopilot re-
+     negotiates & updates DNAT rules.
+==========================================

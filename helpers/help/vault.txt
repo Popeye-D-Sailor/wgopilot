@@ -1,0 +1,34 @@
+==========================================
+ HELP: Hardware Cryptographic Vault
+==========================================
+ SUMMARY:
+   * Dual-Key Hardware & Shadow Vault:
+     Primary secrets (*.enc) are locked
+     using the router hardware key (MAC,
+     CPU ID & local salt). Shadow copies
+     (.backup/*.enc) use a portable key
+     for safe backup & model migration.
+   * Cross-Model Restore & Rebind:
+     'wgopilot vault --rebind-all'
+     rebinds secrets after restore or
+     upgrade while preserving the target
+     router's network & DHCP settings.
+   * Unique Per-File .conf Vaulting:
+     Each .conf gets its own unique
+     VAULT_MANAGED:<id> slot, removed
+     automatically on profile deletion.
+   * Server & Notification Secrets:
+     Protects the inbound server key and
+     all 9 alert secrets in the vault,
+     never exposed on CLI arguments.
+   * Standalone .conf Export [E]:
+     Restores decrypted PrivateKey and
+     PresharedKey when exporting (store
+     exported .conf files securely).
+
+ TIPS:
+   * Secrets are never sent to any third
+     party or printed on command lines.
+   * Cockpit menu: Option 9 -> 2.
+   * CLI: wgopilot vault
+==========================================

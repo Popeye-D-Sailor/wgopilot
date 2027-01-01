@@ -1,0 +1,35 @@
+==========================================
+ HELP: Remote Guard (Away Mode)
+==========================================
+ SUMMARY:
+   * Anti-Lockout Safety Net:
+     Protects remote access to your home
+     router when away from home.
+   * Remote Access Under Kill Switch
+     (Even Without Running wgserver):
+      Enable Tailscale® (tailscale0)
+      or ZeroTier® (zt+) for access
+     remotely while Strict Cabin Seal
+     (Kill Switch) is active—with zero
+     open WAN ports!
+   * Why Raw WAN Ports Are Unsafe:
+     Never expose raw SSH (:22) or Web
+      (:80/:443) on WAN; use Tailscale®,
+      ZeroTier®, or wgserver.
+   * Heartbeat & Auto-Recovery:
+     Verifies inbound WG server/DDNS and
+     rolls back broken outbound changes.
+   * Confirmation Guard & Interlocks:
+     When Away Mode (REMOTE_GUARD) is ON,
+     disruptive VPN, server, or network
+     changes prompt a Proceed/Cancel
+     confirmation guard to avoid lockout.
+
+ TIPS:
+   * Enable before traveling so a bad
+     outbound VPN gate never locks you
+     out of your home network.
+   * Access: Option 6->13 (or [I]->13)
+     or Related tools (J).
+ • CLI: wgopilot server --remote-guard
+==========================================

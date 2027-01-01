@@ -1,0 +1,19 @@
+==========================================
+       PILOT'S LOGBOOK & USER NOTES       
+==========================================
+Attach personal notes to any Help topic
+or create standalone Logbook pages.
+
+1. STORAGE LOCATION:
+- Stored locally on router flash:
+  /etc/wgopilot_notes/<topic>.txt
+- Automatically included in Config
+  Snapshots & Backups.
+
+2. CLI & WEB ACCESS:
+- CLI: wgopilot help --notes
+- Inside any Help sheet: press [A] Add
+  or [E] Edit / [V] vi / [N] nano.
+- Web: Open 'Pilot's Logbook' (#/notes)
+  or click 'Help' on any card.
+==========================================

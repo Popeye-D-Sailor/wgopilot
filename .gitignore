@@ -1,0 +1,23 @@
+# Backups and temporary runtime caches
+backups/
+*.bak
+*.tmp
+*.log
+
+# Sensitive local configurations and keys
+wg_config/**/*.conf
+wg_config/*.conf
+vpn_config/**/*.conf
+vpn_config/*.conf
+*.conf
+!*.conf.example
+*qa*testing*
+
+# Workspace / Agent / Editor metadata (never release with wgopilot)
+.agents/
+.vscode/
+AGENTS.md
+tools/
+tests/
+.DS_Store
+Thumbs.db

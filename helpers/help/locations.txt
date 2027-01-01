@@ -1,0 +1,39 @@
+==========================================
+ HELP: Select Destination Gate
+==========================================
+ SUMMARY:
+   * Country & City Menus (A-Z):
+     100+ countries & cities sorted A-Z;
+     left-gutter '*' / star marks active
+     country/city; 1 Hz progress spinner.
+   * Pool Gateway [01 / pool]:
+     Separate provider pool behind a
+     load-balanced / double-NAT gateway,
+     reachable only by pool domain
+     (backend nodes auto-assigned).
+   * Individual Servers (Separate):
+     Standalone server cluster in that
+     city (unrelated to City Pool);
+     inspect & pick servers with live
+     congestion load % shown.
+
+ TIPS:
+   * Type '01' or 'pool' in gate list to
+     connect via the Pool domain!
+   * Press 'B' for Gate Select 42-col
+     picker menu (Pool/Server/Manual).
+   * Press 'G' to switch Server Group!
+   * Type 'W#' (e.g. w2) in gate list to
+     pin a server as Warm Standby!
+   * Type 'S#' (e.g. s2 or sA) in gate
+     list to save a static .conf file!
+   * Press 'N' / 'P' to page through
+     standalone servers in large cities!
+   * Country/City: [n/p] Page,
+     [a-z] or /a for instant jump.
+   * 0) Previous Menu (or Enter/q)
+   * Surfshark® Std: Pool / Static;
+     Static/MultiHop: Fastest/Manual.
+   * Access: Opt 2 (@=Quick Alias).
+   * Press 'J' for Related tools drawer.
+==========================================

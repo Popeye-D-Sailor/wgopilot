@@ -1,0 +1,26 @@
+==========================================
+ HELP: Advanced Avionics & Tuning
+==========================================
+ OPTIONS (3 SUBMENUS):
+   * 1) Firewall, DNS & Shield:
+     Force Router DNS, Block Bypass DNS
+     (DoT/DoH), Block Fast UDP (QUIC),
+     Fix Stalled Pages (MSS Clamp),
+     TTL Mask, RAM Cap & Proxy Link.
+   * 2) Autopilot, Rotation & Logs:
+     Stall Timeout, Server IP Monitor,
+     IP & Key Auto-Rotate, Stream Guard,
+     Loss/Ping Cap, Hooks, Speedometer,
+     Idle Lock, Logs & Report Cleanup.
+   * 3) Ports, Routing & Peer:
+     VPN Ports, Bypass Tag (fwmark),
+     Tunnel Subnets, Extra Key (PSK),
+     Route Priority & Multi-CPU Boost.
+
+ TIPS:
+   * [=] Recommended Default  [*] Custom
+   * Option R resets all advanced
+     settings back to safe defaults.
+   * Access: Cockpit Option 9 -> 1 -> 13
+   * CLI: wgopilot set <KEY> <VAL>
+==========================================

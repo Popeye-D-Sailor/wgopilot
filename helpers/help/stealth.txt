@@ -1,0 +1,51 @@
+==========================================
+  🛡️ TRAVEL & LINK PRIVACY SUITE
+==========================================
+  SUMMARY:
+    * Link Framing & MTU Tuning:
+      - Anti-DPI header framing presets
+      - Optimized MTU 1320 on Port 443
+      - Raw-IP DNS bootstrap support
+    * HTTPS Clock Synchronization:
+      - Reliable UTC time recovery
+      - Bypasses blocked NTP servers
+    * Secure DoH Resolution:
+      - Resolves endpoints over HTTPS
+      - Avoids plaintext DNS inspection
+    * Captive Portal Assistant:
+      - 5-min hotel & airport pass
+      - Re-seals tunnel automatically
+    * Flexible Upstream WAN Uplink:
+      - USB phone tether (usb0, rndis0)
+      - Travel Wi-Fi repeater (wwan)
+      - 1-click active interface scan
+    * RAM-Only DNS Privacy Filter:
+      - Zero flash wear protection
+      - Compact malware & ad filters
+      - Configurable RAM memory ceiling
+    * Automatic Flight Schedule:
+      - Daily connect / pause schedule
+      - Off-peak power & data savings
+    * Link Quality Auto-Failover:
+      - Auto-swap on packet loss (>40%)
+      - Auto-swap on RTT spikes (>450ms)
+    * Hardware & Travel Guards:
+      - Extended header framing (AWG)
+      - Button Guard & Cold-Boot Lock
+      - Travel Capsule & Profile Sync:
+        sys-gateway-diag-YYYYMMDD-HHMM.bin
+        + RFC-2045 MIME email attachment
+        (System Gateway sender)
+      - Domestic Bypass & WAN MAC Privacy
+------------------------------------------
+  📘 SAFETY & PRIVACY BRIEFING:
+    Access the complete in-app Safety
+    Briefing to review backup snapshots,
+    Cover Mode, and hardware triggers:
+    * CLI    : Opt 9->6 (B unlocks)
+    * Web UI : [📘 Read Safety Guide]
+    * CLI: wgopilot --stealth status
+------------------------------------------
+WireGuard® (Donenfeld) | OpenVPN® (Inc.)
+OpenWrt® (SPI, Inc.) & LuCI (Apache)
+==========================================

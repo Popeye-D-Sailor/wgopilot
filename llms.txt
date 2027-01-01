@@ -1,0 +1,47 @@
+# WGOPilot (`v1.0.0`)
+
+> Flight Control for WireGuard® & OpenVPN® on OpenWrt® routers (21.02–25.12), wrapping Kill Switch enforcement (Cabin Seal), 4-policy Split-Tunneling, DNS/IPv6 leak auditing, sub-second Warm Standby & Autopilot failover, OpenVPN® Stealth TCP :443 fallback, and AES-256 Hardware Vault credential custody behind a dependency-free Web Cockpit and 42-column SSH CLI menu.
+
+- **Supported OpenWrt® Versions:** `21.02` – `25.12` (`fw3` iptables/ipset + POSIX `rpcd` bridge on `21.02`; native `fw4` nftables/nftset + `ucode` `rpcd` on `22.03`–`25.12`; `opkg` and `apk`) across MIPS, ARM, ARM64, GL.iNet®, and x86_64 routers (~3 MB free `/overlay` flash; ~2.31 MB compressed core footprint).
+- **Zero Telemetry & Local Custody:** 100% local execution with AES-256-CBC Hardware Vault (`/etc/wgopilot/vault/`) and portable shadow backups.
+- **License:** Dual-licensed—free for personal, non-commercial home use; commercial, MSP, or hardware-bundling use requires a Commercial License ([LICENSE.md](./LICENSE.md)).
+
+## Supported VPN Providers (2-Tier Model)
+
+- **Tier 1 — Built-In Native API Providers:**
+  - **100% Automated WireGuard® (Zero `.conf` or `.ovpn` Files Required — 1-Click City/Country Switching):**
+    - **NordVPN®**: `Access Token` or `WireGuard® Private Key` (plus Regional City Pool `*.wg.nordhold.net` & server load ranking)
+    - **Surfshark®**: `WireGuard® Private Key` (plus Regional City Cluster Pool `*.prod.surfshark.com` in Standard group)
+    - **Mullvad®**: `16-digit Account Number` or `WireGuard® Private Key` (WireGuard®-only network)
+    - **Private Internet Access® (PIA®)**: `Account Login (username:password)` (automated API authentication, key registration & `:19999` REST port forwarding)
+  - **Hybrid Model:**
+    - **Proton VPN®**: Automated live country, city, and server-load browsing via Proton's public API + NAT-PMP port forwarding; WireGuard® uses `.conf` profiles downloaded from the Proton VPN® web portal (due to portal-side SRP-6a/2FA key generation), and OpenVPN® uses automated Vault credentials (`username` / `password`) + `.ovpn` profiles.
+- **Tier 2 — Universal Custom Import (Free Forever for Any Provider):**
+  - **Custom WireGuard® (`.conf`) & OpenVPN® (`.ovpn`)**: Import profiles from any VPN provider via **Config Files** (`#/configs`), with per-file `VAULT_MANAGED:<id>` AES-256 key protection, Cabin Seal Kill Switch, Split-Tunneling, Warm Standby, and OpenVPN® Stealth TCP `:443`.
+
+## Key Capabilities
+
+- **Web Cockpit & 42-Column CLI:** 15 main routes + `#/setup` (16 total) SPA (`http://<router-ip>/wgopilot/` or LuCI `Services -> WGOPilot™`) and 4-group SSH cockpit (`wgopilot`) with Spotlight Search (`Ctrl+K` / `/`), 225+ IATA airport codes, and 20 languages (including 3 RTL).
+- **User Advisories Engine:** Fetches read-only notices from `popeye-d-sailor.github.io/catalog/advisories.json` daily at `04:15` via cron or on-demand via `wgopilot update --fetch-advisories`, showing `low`/`medium`/`high`/`critical` Web Cockpit banners (`dismissAdvisory` RPC) and 42-col CLI notices (`[D]` dismiss); automatically hidden in Discreet Mode and opt-out via `ADVISORIES_ENABLED=0`.
+- **Zero-Leak Control-Plane Routing & Cabin Seal:** `fw4`/`fw3` Kill Switch with Table `100` WAN control-plane pinning, 5-vector DNS/IPv6/firewall leak audit, and real-time drift auto-heal (`wgopilot repair-drift`).
+- **4-Policy Split-Tunneling:** Route LAN clients and Inbound Server peers via `VPN Encrypted`, `Direct WAN Bypass`, `VPN-Only Strict`, or `Internet Paused` + Scheduled Bedtime Pause and `dnsmasq-full` domain bypass.
+- **High Availability:** Autopilot health monitor with dual-ASN ICMP probes, < 1s Warm Standby swap, Same-City Pool Refresh, and automatic WireGuard® UDP <-> OpenVPN® Stealth TCP `:443` failover.
+- **4-Door Inbound Travel Server (`wgserver` + `ovpn_server`):** WireGuard® (`:51821` & Stealth UDP `:443 -> :51821`) and OpenVPN® (`:1194` & Stealth TCP `:443 -> :11940`) with QR codes, Guest LAN Isolation, Double-Hop routing, and Tailscale®/ZeroTier® Away Mode compatibility.
+
+## Documentation
+
+- [README.md](./README.md): Project overview, Quick Start, OpenWrt® compatibility matrix, and full one-shot CLI reference.
+- [User Guide](./docs/USER_GUIDE.md): Step-by-step guide for home users, streaming, GL.iNet® migration, and travel routers.
+- [Admin & Fleet Guide](./docs/ADMIN_GUIDE.md): Automation, security custody, Remote Management Guard, and fleet administration.
+- [Quick Reference](./docs/QUICK_REFERENCE.md): 1-page cheat sheet of CLI commands, hotkeys, and Web Cockpit routes.
+- [Architecture & Internals](./docs/ARCHITECTURE.md): Dual-engine lifecycle, Table `100` routing, `fw4`/`fw3` chains, Vault crypto, and `rpcd` APIs.
+- [Provider Integration Roadmap](./PROVIDERS_ROADMAP.md): 2-file plug-in architecture and native provider voting/funding roadmap.
+- [Official Partner & Hardware Portal](https://popeye-d-sailor.github.io/): Compatible VPN providers, recommended OpenWrt® router hardware, and community links.
+
+## Optional
+
+- [Notifications Reference](./docs/NOTIFICATIONS.md): 26 opt-in push, email (MIME), and webhook alert events.
+- [Provider Adapter Specification](./helpers/providers/README.md): 2-file POSIX `/bin/sh` + `catalogs.js` plug-in contract.
+- [Request or Upvote a Native Provider](https://github.com/Popeye-D-Sailor/wgopilot/issues/new?template=provider_request.yml): Suggest or vote for the next built-in automated provider.
+- [Changelog](./CHANGELOG.md): Release history and feature inventory.
+- [License](./LICENSE.md): Personal free & commercial dual license terms and trademark notices.

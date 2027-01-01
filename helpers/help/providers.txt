@@ -1,0 +1,26 @@
+==========================================
+   VPN PROVIDERS & STATIC CONFIG MODE     
+==========================================
+WGOPilot supports 4 100%-automated WG
+providers, Proton VPN hybrid & Static:
+
+1. 100% AUTOMATED WG (NO .conf/.ovpn):
+- NordVPN®   : Access Token / WG Key
+- Surfshark® : WG Private Key + Pool
+- Mullvad®   : 16-Digit Account Number
+- PIA®       : Account Login (user:pass)
+  (Surfshark® Std: Pool / Static;
+   Static/MultiHop: Fastest & Manual).
+
+2. PROTON VPN® (HYBRID MODEL):
+- Live countries, cities & loads via
+  Proton public API; WG uses .conf
+  files from Proton portal (SRP-6a/2FA
+  keygen); OVPN uses Vault + .ovpn.
+- Sealed in Vault w/ KS, Split & Audit.
+
+3. STATIC CONFIG MODE (.conf / .ovpn):
+- WG: /etc/wgopilot/wg_config/
+- OVPN: /etc/wgopilot/ovpn_config/
+- Switch in Option 2/3 or 9 -> 1 -> 1.
+==========================================

@@ -1,0 +1,38 @@
+==========================================
+ HELP: Bandwidth Speedometer
+==========================================
+ SUMMARY:
+   * Live Speed Gauges:
+     RX (Down) & TX (Up) throughput
+     calculated at 1s delta intervals.
+   * Dynamic Auto-Scaling:
+     Starts in Kbps for low bandwidth
+     and automatically scales to Mbps
+     when traffic surges, then returns
+     to Kbps when idle.
+   * Activity Bar Gauge:
+     Visual ASCII meter showing current
+     line saturation on active scale.
+   * Total Transfer:
+     Megabytes & Gigabytes passed
+     through the tunnel interface.
+
+ TIPS:
+   * Instant Tunnel Verification:
+     Confirms data is flowing via VPN
+     rather than leaking over WAN.
+   * Rogue Device Detection:
+     Spot hidden background downloads,
+     cloud sync, or torrent traffic.
+   * Real-Time Benchmark Visualizer:
+     Run a speedtest on your phone/PC
+     and watch true router-level wire
+     speed live.
+   * Hotkeys:
+     [q] or [0] : Return to previous menu
+     [00]       : Jump to Main Cockpit
+     [r]        : Reset peaks & totals
+     [j]        : Related tools drawer
+     [?]        : View this help sheet
+   * CLI: wgopilot -sp
+==========================================

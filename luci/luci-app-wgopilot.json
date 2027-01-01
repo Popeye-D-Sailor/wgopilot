@@ -1,0 +1,32 @@
+{
+	"admin/wgopilot": {
+		"title": "WGOPilot",
+		"order": 45,
+		"action": {
+			"type": "view",
+			"path": "wgopilot"
+		},
+		"depends": {
+			"acl": [ "luci-app-wgopilot" ]
+		}
+	},
+	"admin/wgopilot/return": {
+		"action": {
+			"type": "function",
+			"module": "luci.controller.admin.wgopilot",
+			"function": "action_return"
+		},
+		"auth": {
+			"login": true,
+			"methods": [ "query:sid", "cookie:sysauth_https", "cookie:sysauth_http" ]
+		}
+	},
+	"wgopilot-return": {
+		"action": {
+			"type": "function",
+			"module": "luci.controller.admin.wgopilot",
+			"function": "action_return"
+		},
+		"auth": {}
+	}
+}

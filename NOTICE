@@ -1,0 +1,46 @@
+WGOPilot™
+Copyright (c) 2026 Popeye-D-Sailor (https://github.com/Popeye-D-Sailor)
+All rights reserved.
+
+This project is licensed under the WGOPilot™ Dual Non-Commercial & Commercial
+License Agreement (see LICENSE.md).
+
+================================================================================
+Third-Party Open-Source Notices
+================================================================================
+
+OpenWrt® LuCI Web Interface Integration
+  Files under luci/ and LuCI menu/controller hooks integrate with the OpenWrt®
+  LuCI web interface framework, which is distributed under the Apache License,
+  Version 2.0: https://www.apache.org/licenses/LICENSE-2.0
+
+OpenWrt®, BusyBox, ucode, rpcd, netifd, dnsmasq, nftables, iptables, WireGuard®,
+OpenVPN®, and OpenSSL are separate third-party system components installed on
+the user's router under their own respective licenses and are not redistributed
+inside this repository.
+
+================================================================================
+Trademark Attributions & Non-Affiliation Notice
+================================================================================
+
+"WGOPilot™" and the WGOPilot™ Winged Shield & Jet Crest are trademarks of
+Popeye-D-Sailor.
+
+- "WireGuard®" and the WireGuard logo are registered trademarks of Jason A. Donenfeld.
+- "OpenVPN®" is a registered trademark of OpenVPN Inc.
+- "OpenWrt®" is a registered trademark of Software in the Public Interest, Inc. (SPI).
+- "Tailscale®" is a registered trademark of Tailscale Inc.
+- "ZeroTier®" is a registered trademark of ZeroTier, Inc.
+- "GL.iNet®" is a registered trademark of GL Technologies.
+- "Linksys®" is a registered trademark of Linksys Holdings, Inc.
+- "NordVPN®", "ExpressVPN®", "Surfshark®", "Mullvad®", "Proton VPN®",
+  "Private Internet Access®" ("PIA®"), "CyberGhost®", "Windscribe®", and
+  "IPVanish®" are trademarks or registered trademarks of their respective owners.
+- "Cloudflare®", "AdGuard®", "NextDNS®", "Quad9®", "Control D™", "Starlink®",
+  "Google®", "Prometheus®", "Grafana®", "Home Assistant™", "Discord®",
+  "Telegram®", and "ntfy.sh™" are trademarks or registered trademarks of their
+  respective owners.
+
+All third-party names are used solely for nominative fair use to identify
+compatibility and interoperability. WGOPilot™ is an independent project and is
+not affiliated with, endorsed by, or sponsored by any trademark owner listed above.

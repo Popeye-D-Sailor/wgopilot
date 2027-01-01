@@ -1,0 +1,41 @@
+==========================================
+ HELP: Tunnel Configs (.conf/.ovpn)
+==========================================
+ SUMMARY:
+   * Custom WireGuard® & OpenVPN®:
+     Standard .conf files in wg_config/
+     and .ovpn files in ovpn_config/.
+   * Mode-Aware Standby Pinning:
+     Pin uploaded backup .conf profile
+     (conf:<filename>.conf) for standby.
+   * Dual-Down Safety & Auto-Retry:
+     If active and standby .conf fail:
+     locks Cabin Seal, keeps interface up,
+     retries every 5m & sends recovery
+     alerts (CONF_DUAL_DOWN / RESTORED).
+   * Unique Per-File Vaulting & Backup:
+     Each .conf file receives a unique
+     VAULT_MANAGED:<id> key in vault/
+     backed by a self-healing shadow
+     backup (/etc/wgopilot/vault/.backup/)
+     so files across providers & work
+     locations never collide or lose keys.
+   * Standalone Export [E] & Verify [V]:
+     Press 'E' to export decrypted .conf
+     copy or 'V' for pre-flight dry-run.
+   * Multi-Provider & Custom Isolation:
+     wg_config/*.conf (Top-Level)
+     wg_config/<prov>/<city>/*.conf
+     custom/outbound_vpn/*.conf (BYO VPN)
+     custom/inbound_server/*.conf (Peers)
+
+ TIPS:
+   * Access: Cockpit Option 3.
+   * Choose 'vi' or 'nano' for editing
+     in setup.sh or Settings (9->1->E).
+   * Hotkeys: A)Add M)Edit E)Export
+     V)Verify D)Delete P)Provider K)Keys
+     S)Standby I)Import T)OpenVPN Tab
+   * Press '00' to jump back to Cockpit.
+   * CLI: wgopilot -cf
+==========================================

@@ -1,0 +1,28 @@
+==========================================
+ HELP: Quick Destinations & Aliases
+==========================================
+ SUMMARY:
+   * 3-Letter Airport Codes:
+     Standard IATA codes mapped to
+     cities (clt=Charlotte, mia=Miami,
+     atl=Atlanta, lax=Los Angeles,
+     ord=Chicago, dfw=Dallas,
+     lhr=London, cdg=Paris).
+   * Built-In & Custom Aliases:
+     Built-in catalog path:
+       /usr/share/wgopilot/helpers/
+         aliases.txt
+     (Fallback: /etc/wgopilot/aliases.txt)
+     Custom shortcuts ('home', 'work')
+     save to /etc/wgopilot/aliases.conf.
+
+ TIPS:
+   * Fastest connect: 'wgopilot clt' or
+     Option 2 (or @) in the menu.
+   * Add or delete shortcuts in
+     Option 9 -> 3.
+   * Unknown codes open a recovery
+     prompt with matching suggestions.
+   * Airport database can auto-sync via
+     Cron in Option 8 -> 4.
+==========================================

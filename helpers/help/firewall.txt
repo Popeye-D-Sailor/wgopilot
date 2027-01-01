@@ -1,0 +1,35 @@
+==========================================
+ HELP: Cabin Seal (Kill Switch)
+==========================================
+ SUMMARY:
+   * Cabin Seal (Kill Switch):
+     SEALED (Strict): lan->wan blocked.
+     UNSEALED (Off) : lan->wan open.
+     Seals primary lan->wan by default;
+     custom Guest/IoT zones stay
+     independent unless routed.
+   * Traffic Lock Active Banner:
+     When VPN drops while STRICT, Cockpit
+     and CLI show '🔒 Sealed by Cabin
+     Seal' with 1-click rescue actions:
+     - 🛫 Reconnect VPN
+     - 🔓 Temporarily Unseal
+     - 🏨 5-Min Captive Portal Assist
+   * Control-Plane WAN Pinning:
+     When VPN drops under Strict Seal,
+     LAN clients stay 100% blocked while
+     router recovery scripts safely reach
+     provider APIs & DoH via Table 100.
+   * Transition-WAN IPv6 Guard:
+     Preserves DS-Lite, MAP-E & 464XLAT
+     IPv6 transport while blocking
+     native IPv6 LAN leaks.
+   * System Integrity Drift Detection:
+     Detects out-of-band UCI/firewall
+     tampering and auto-heals in 1 click.
+
+ TIPS:
+   * Toggle [A]/9->1->2; Audit 8->5.
+   * CLI: wgopilot drift
+   * CLI: wgopilot repair-drift
+==========================================

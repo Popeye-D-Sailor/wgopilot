@@ -1,0 +1,25 @@
+==========================================
+ HELP: Background Automation (Cron)
+==========================================
+ OPTIONS (Menu 8 -> 4):
+   * 1) Airport Sync (7,600+ IATA codes)
+   * 2) Server Cache (Daily RAM refresh)
+   * 3) Autopilot (<1s standby failover)
+   * 4) Raw Crontab (View root crontab)
+   * 5) Flight Schedule (Pause/Conn win)
+   * 6) Auto-Update (Software updates)
+   * 7) Capsule Sync (when Duress is ON)
+   * B) Bedtime (Daily device pause)
+   * R) ToD Rotation (Timed gate hop)
+
+ TIPS:
+   * Zero Flash Memory Wear:
+     All dynamic caches and logs live in
+     RAM (/tmp), protecting router ROM.
+   * Self-Healing Network:
+     Autopilot recovers failed links
+     without requiring router reboots.
+   * Manage schedule intervals anytime
+     in Option 8 -> 4.
+==========================================
+

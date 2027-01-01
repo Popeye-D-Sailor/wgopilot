@@ -1,0 +1,11 @@
+blank_issues_enabled: false
+contact_links:
+  - name: User Guide (Setup, Web Cockpit & Daily Use)
+    url: https://github.com/Popeye-D-Sailor/wgopilot/blob/main/docs/USER_GUIDE.md
+    about: Step-by-step plain-English guide for getting started and daily operation.
+  - name: Quick Reference (CLI Commands & Config Keys)
+    url: https://github.com/Popeye-D-Sailor/wgopilot/blob/main/docs/QUICK_REFERENCE.md
+    about: Fast lookup of CLI shortcuts, config keys, and router file paths.
+  - name: Report a Security Vulnerability (Private)
+    url: https://github.com/Popeye-D-Sailor/wgopilot/security/advisories/new
+    about: Use GitHub Security Advisories for private vulnerability disclosure — do not open public issues for security bugs.

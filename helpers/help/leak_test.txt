@@ -1,0 +1,28 @@
+==========================================
+ HELP: Security & Leak Test Audit
+==========================================
+ SUMMARY:
+   * VPN Exit IP vs. ISP / WAN IP:
+     Verifies external IP matches the
+     VPN endpoint, not native ISP WAN.
+   * DNS Resolver Audit:
+     Detects which upstream DNS server
+     resolves your device queries.
+   * IPv6 Leak Audit:
+     Checks whether dual-stack IPv6
+     traffic escapes past the VPN.
+   * Kill Switch & Safe Recovery Path:
+     Ensures home devices cannot leak
+     to your ISP while router recovery
+     reconnects safely in background.
+   * System Integrity Drift Check:
+     Verifies live firewall & split-
+     tunnel rules match saved settings.
+
+ TIPS:
+   * 5 checks = 100% leak protection.
+   * Option 1 blocks IPv6 WAN routes.
+   * Access: Cockpit [V] or Opt 7 -> 2.
+   * CLI: wgopilot --leak-test
+   * CLI: wgopilot drift | repair-drift
+==========================================

@@ -1,0 +1,28 @@
+==========================================
+ HELP: Maintenance Hangar (Repair)
+==========================================
+ SUMMARY:
+   * Automated Self-Healing:
+     Single-click diagnostic triage that
+     recovers corrupted, stalled, or
+     misconfigured VPN tunnels.
+   * Step-by-Step Triage:
+     1. State Recovery & Firewall Zone
+     2. Hardware Vault Key Calibration
+     3. Interface, Subnet & DNS Tuning
+     4. Best Server / Standby Fallback
+     5. Auto-Backup & Tunnel Restart
+     6. Handshake Check & Kill Switch
+
+ TIPS:
+   * Run whenever your tunnel is stalled
+     or after unexpected power outages.
+   * If a tunnel fails pre-flight check,
+     wgopilot offers instant 1-click
+     dispatch to the Maintenance Hangar.
+   * CLI shortcut:
+       wgopilot --repair
+       wgopilot repair
+   * Access in Cockpit: Option 8 -> 3.
+==========================================
+

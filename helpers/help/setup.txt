@@ -1,0 +1,31 @@
+==========================================
+ HELP: System Setup & Provisioning
+==========================================
+ SUMMARY:
+   * Express vs. Custom Install:
+     1) Express (Default): Installs core
+        packages, hooks, Autopilot & Web
+        Cockpit in 1 step.
+     2) Custom: Choose Provider, Editor
+        (vi/nano), Auto-Connect & Updates.
+   * Pre-Flight Storage & Safety Check:
+     Verifies flash space with a 2 MB
+     safety buffer and snapshots network,
+     firewall, dhcp & cron before changes.
+   * Installation Receipt & Logbook:
+     Saves a complete audit receipt to
+     /etc/wgopilot/INSTALL_RECEIPT.txt
+     and Pilot's Logbook (install-receipt)
+
+   * GL.iNet® Migration & Port-80 Web:
+     Installs /etc/nginx/gl-conf.d/
+     wgopilot.conf, 1-click WG key import
+     & stock VPN disable (setup & #/setup)
+     + gl_dns, tor & gl_ipv6 checks.
+
+ TIPS:
+   * Re-run setup after OpenWrt®
+     firmware upgrades to restore hooks.
+   * Packages installed by setup are
+     logged for clean uninstall (9 -> 7).
+==========================================

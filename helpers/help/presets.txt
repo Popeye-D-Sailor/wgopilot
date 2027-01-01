@@ -1,0 +1,22 @@
+==========================================
+ HELP: 1-Click App & Domain Presets
+==========================================
+ SUMMARY:
+   * 1-Click App & Domain(s) Presets:
+     Pre-built & customizable domain lists
+     for apps that block VPN exit IPs:
+     - Streaming CDNs & Free TV (Tubi)
+     - AI Tools (ChatGPT, Claude, Gemini)
+     - Banking & Financial portals
+   * Custom Presets (A / D / R):
+     Add, edit, or delete presets in
+     /etc/wgopilot/bypass_presets.conf
+     or reset to the 6 defaults anytime.
+
+ TIPS:
+   * Needs dnsmasq-full on OpenWrt®.
+   * Enable Block QUIC (UDP 443) in
+     Advanced settings so apps cannot
+     bypass DNS inspection.
+   * CLI: wgopilot split preset <name>
+==========================================

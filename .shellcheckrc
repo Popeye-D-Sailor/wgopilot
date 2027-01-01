@@ -1,0 +1,14 @@
+# ==============================================================================
+# ShellCheck Configuration — Automatic OpenWrt BusyBox ash <-> Bash Switching
+# ==============================================================================
+# How automatic switching works in VS Code / Antigravity:
+#   1. Scripts starting with #!/bin/sh or #!/bin/ash automatically use POSIX/ash
+#      rules (flagging bash-only syntax like [[ ]] or arrays that fail on OpenWrt).
+#   2. Because OpenWrt's BusyBox ash natively supports `local` inside functions,
+#      SC3043 ("In POSIX sh, 'local' is undefined") is disabled below so valid
+#      OpenWrt ash code stays 100% noise-free.
+#   3. Scripts starting with #!/bin/bash or #!/usr/bin/env bash automatically
+#      switch to full Bash mode!
+# ==============================================================================
+external-sources=true
+disable=SC3043,SC1090,SC1091

@@ -1,0 +1,14 @@
+[Interface]
+# Replace with your client 44-character Base64 WireGuard Private Key
+PrivateKey = aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa=
+Address = 10.14.0.2/16
+DNS = 162.252.172.57, 149.154.159.92
+MTU = 1350
+
+[Peer]
+# Server Public Key
+PublicKey = ddddddddddddddddddddddddddddddddddddddddddd=
+Endpoint = us-hou.prod.surfshark.com:51820
+AllowedIPs = 0.0.0.0/0, ::/0
+PersistentKeepalive = 25
+

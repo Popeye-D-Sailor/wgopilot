@@ -1,0 +1,35 @@
+==========================================
+ HELP: Warm Standby Peer Manager
+==========================================
+ SUMMARY:
+   * Pre-Staged Peer (< 1s Failover):
+     Configures a secondary WireGuard®
+     peer inside the kernel alongside
+     your active primary peer.
+   * Guided Connection Recovery:
+     Auto-opens if connection fails, with
+     5 in-place Card Popups & actions:
+     1. Retry Connection
+     2. Open Warm Standby & Failover
+     3. Check Hardware Vault Keys
+     4. Restricted Wi-Fi / Port 443 Mode
+     5. Network, MTU & DNS Tuning
+   * Mode-Aware Standby Selector:
+     - Auto-Follow (Default):
+       Auto-picks alternate pool domain
+       (Pool) or 2nd-fastest node (Srv).
+     - Provider Pool / Server Mode:
+       Pins top regional pool domain or
+       separate standalone city server.
+     - Static Config Mode:
+       Pins uploaded backup profile.
+   * Non-Blocking Unpinning (5s cap).
+
+ TIPS:
+   * Autopilot (8->1): 'S' for Standby.
+   * Standby ('W' or 8->2): Opt 3 Pin,
+     Opt 4 Unpin (Auto-Follow).
+   * Type 'W#' in Server Picker to pin.
+   * CLI: wgopilot standby
+          (pin | unpin | swap | status)
+==========================================

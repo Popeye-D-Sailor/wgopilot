@@ -1,0 +1,30 @@
+==========================================
+ HELP: Diagnostics & Audit (Opt 7)
+==========================================
+ OPTIONS (Option 7: 1-17):
+   * 1) 12-Point Self-Analyzer & Doctor:
+     Stability counters + syslog drawer.
+   * 2-4) Leak Test, Speed & Ping:
+     5-vector leaks, Mbps & gate RTT.
+   * 5) VPN Exit IP vs. ISP / WAN IP
+   * 6) Autopilot Flight Recorder Log
+   * 7) Bandwidth & Usage Trends:
+     Daily/monthly GB & Data-Cap monitor.
+   * 8) Competing Daemon Conflict Scan
+   * 9-14) Bottleneck, MTU, DNS Race,
+     Device, Optimizer (13), Sys Probe.
+   * 15) Support Recorder [D] & /tmp:
+     Support report & live trace
+     (WGO-XXXX-XXXX). Opt C cleans /tmp.
+   * 16) Flight Data Card
+   * 17) Compliance Audit (10-Control)
+   * Web Inline: Bottleneck & Domain
+     Checker + >0 syslog drawer.
+
+ TIPS:
+   * Option 7->7 opens Usage & Data-Cap.
+   * Option 7->13 opens Optimizer.
+   * Prune /tmp reports in Opt 7->15->C.
+   * CLI: wgopilot doctor [--fix]
+   * CLI: wgopilot compliance [--json]
+==========================================

@@ -1,0 +1,29 @@
+==========================================
+ HELP: Private Keys & Canary Test
+==========================================
+ SUMMARY:
+   * Curve25519 Private Key:
+     32-byte scalar key used for ECDH
+     encryption in WireGuard® protocol.
+   * Unique Per-File .conf Vaulting:
+     Each .conf file gets its own unique
+     VAULT_MANAGED:<id> vault key backed
+     by a continuous self-healing shadow
+     backup (/etc/wgopilot/vault/.backup/)
+     so multi-provider & work configs
+     never collide or lose keys.
+   * Standalone .conf Export [E]:
+     Option E in Configs restores live
+     decrypted keys into an exported copy
+     (store exported files securely!).
+   * Zero Third-Party Exposure:
+     Keys are hardware-locked locally and
+     never sent to any third party.
+   * Cryptographic Canary Test:
+     Proves whether key is valid against
+     a live server without changing UCI.
+
+ TIPS:
+   * Run Canary Test (9 -> 2 -> 4) to
+     verify key health anytime.
+==========================================

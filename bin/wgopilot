@@ -1,0 +1,3484 @@
+#!/bin/sh
+# ==============================================================================
+# WGOPilot™ — Flight Control for WireGuard® & OpenVPN® on OpenWrt®
+# Copyright (c) 2026 Popeye-D-Sailor. All rights reserved.
+# WireGuard® is a registered trademark of Jason A. Donenfeld.
+# OpenVPN® is a registered trademark of OpenVPN Inc.
+# OpenWrt® is a registered trademark of Software in the Public Interest, Inc.
+# ==============================================================================
+
+TARGET_FILE="$0"
+while [ -L "$TARGET_FILE" ]; do
+    LINK_TARGET=$(readlink "$TARGET_FILE")
+    case "$LINK_TARGET" in
+        /*) TARGET_FILE="$LINK_TARGET" ;;
+        *)  TARGET_FILE="$(dirname "$TARGET_FILE")/$LINK_TARGET" ;;
+    esac
+done
+INSTALL_DIR=$(cd "$(dirname "$TARGET_FILE")" && pwd)
+if [ ! -d "${INSTALL_DIR}/helpers" ] && [ -d "${INSTALL_DIR}/../helpers" ]; then
+    INSTALL_DIR=$(cd "${INSTALL_DIR}/.." && pwd)
+fi
+[ ! -f "${INSTALL_DIR}/helpers/common.sh" ] && [ -d "/usr/share/wgopilot/helpers" ] && INSTALL_DIR="/usr/share/wgopilot"
+
+# Source common utilities
+[ -f "${INSTALL_DIR}/helpers/common.sh" ] && . "${INSTALL_DIR}/helpers/common.sh"
+
+# Self-heal missing /usr/bin/wgopilot symlink, LuCI menu hook, or /tmp/resolv.conf.d/resolv.conf.wgopilot after OpenWrt sysupgrade / apk upgrade
+if [ "${CONF_FILE:-/etc/wgopilot.conf}" = "/etc/wgopilot.conf" ] && [ "${WGOPILOT_NO_SELFHEAL:-0}" != "1" ] && [ -d /etc/config ]; then
+    disc_heal_mode=$(get_config_value "DISCREET_MODE" "0" 2>/dev/null || echo 0)
+    if [ "$disc_heal_mode" != "1" ]; then
+        if [ ! -L /usr/bin/wgopilot ] || [ ! -f /usr/share/luci/menu.d/luci-app-wgopilot.json ] || \
+           { [ "$(uci -q get dhcp.@dnsmasq[0].resolvfile 2>/dev/null)" = "/tmp/resolv.conf.d/resolv.conf.wgopilot" ] && [ ! -s /tmp/resolv.conf.d/resolv.conf.wgopilot ]; }; then
+            [ -f "${INSTALL_DIR}/helpers/uci_defaults_restore.sh" ] && sh "${INSTALL_DIR}/helpers/uci_defaults_restore.sh" --quiet >/dev/null 2>&1
+        fi
+    elif [ ! -L /usr/bin/wgopilot ] || { [ "$(uci -q get dhcp.@dnsmasq[0].resolvfile 2>/dev/null)" = "/tmp/resolv.conf.d/resolv.conf.wgopilot" ] && [ ! -s /tmp/resolv.conf.d/resolv.conf.wgopilot ]; }; then
+        [ -f "${INSTALL_DIR}/helpers/uci_defaults_restore.sh" ] && sh "${INSTALL_DIR}/helpers/uci_defaults_restore.sh" --quiet >/dev/null 2>&1
+    fi
+fi
+
+# Disarm boot deadman countdown upon legitimate access (only when not in locked Discreet/Cover Mode)
+if [ "$(get_config_value "DISCREET_MODE" "0")" != "1" ] || [ "${WGOPILOT_PILOT_UNLOCKED:-0}" = "1" ]; then
+    touch "${PATH_BOOT_CONFIRMED:-/tmp/wgopilot_boot_confirmed}" 2>/dev/null
+    if [ -f "${PATH_DEADMAN_PID:-/tmp/wgopilot_deadman_boot.pid}" ]; then
+        _bpid=$(< "${PATH_DEADMAN_PID:-/tmp/wgopilot_deadman_boot.pid}" tr -dc '0-9' 2>/dev/null)
+        [ -n "$_bpid" ] && kill "$_bpid" 2>/dev/null || true
+        rm -f "${PATH_DEADMAN_PID:-/tmp/wgopilot_deadman_boot.pid}" 2>/dev/null
+    fi
+    rm -f "${PATH_DEADMAN_EXPIRES:-/tmp/wgopilot_deadman_boot.expires}" 2>/dev/null
+fi
+
+INTERFACE=$(detect_interface)
+
+DEFAULT_HOST="${DEFAULT_CANARY_HOST:-}"
+DEFAULT_KEY="${DEFAULT_CANARY_KEY:-}"
+
+ensure_wan_context() {
+    [ -z "${WAN_GW:-}" ] && WAN_GW=$(detect_wan_gw)
+    [ -z "${WAN_DEV:-}" ] && WAN_DEV=$(detect_wan_dev)
+}
+
+cleanup_and_exit() {
+    local _c_lpid=""
+    if [ -f "${LOCKFILE}.d/pid" ]; then
+        read -r _c_lpid < "${LOCKFILE}.d/pid" 2>/dev/null
+    elif [ -f "$LOCKFILE" ]; then
+        read -r _c_lpid < "$LOCKFILE" 2>/dev/null
+    fi
+    _c_lpid=$(printf '%s' "$_c_lpid" | tr -dc '0-9')
+    if [ "${_WGOPILOT_LOCK_ACQUIRED:-0}" = "1" ] || { [ -n "$_c_lpid" ] && [ "$_c_lpid" = "$$" ]; }; then
+        release_wgopilot_lock
+    fi
+    # Remove only PID-scoped temp files so read-only CLI exits never clobber concurrent sessions
+    rm -f /tmp/wgopilot_*.$$ /tmp/wgopilot_*.$$.* /tmp/wgp_*.$$ /tmp/wgp_*.$$.* \
+          /tmp/vpn_*.$$ /tmp/vpn_*.$$.* /tmp/static_*.$$ /tmp/static_*.$$.* \
+          /tmp/standby_*.$$ /tmp/standby_*.$$.* /tmp/speedtest_*.$$ /tmp/speedtest_*.$$.* \
+          /tmp/picked_*.$$ /tmp/picked_*.$$.* 2>/dev/null
+}
+cleanup_and_signal_exit() { cleanup_and_exit; exit 130; }
+trap 'cleanup_and_exit' EXIT
+trap 'cleanup_and_signal_exit' INT TERM HUP
+
+# Apply one setting through the shared settings API (same code the Web Cockpit uses)
+# and print a human-readable result. Returns non-zero on failure.
+cli_apply_setting() {
+    local key="$1" val="$2" out msg
+    local norm_k=$(printf '%s' "$key" | tr 'a-z' 'A-Z')
+    if [ "$norm_k" = "PROVIDER" ] && is_interactive_tty && [ -z "${WGOPILOT_NONINTERACTIVE:-}" ]; then
+        local norm_v=$(printf '%s' "$val" | tr 'A-Z' 'a-z' | tr -d ' \t\r\n')
+        if [ "$norm_v" = "custom" ]; then
+            local has_c=$(find "$CONFIG_DIR" -type f -name "*.conf" 2>/dev/null | head -n1)
+            local has_o=$(find "/etc/wgopilot/ovpn_config" -type f -name "*.ovpn" 2>/dev/null | head -n1)
+            if [ -z "$has_c" ] && [ -z "$has_o" ]; then
+                echo "⚠️ No .conf or .ovpn profiles found yet."
+                if confirm_prompt "Open Import Wizard now?" "y"; then
+                    "${HELPERS_DIR}/import_wizard.sh" --paste
+                    has_c=$(find "$CONFIG_DIR" -type f -name "*.conf" 2>/dev/null | head -n1)
+                fi
+                if [ -z "$has_c" ] && [ -z "$has_o" ]; then
+                    echo "⏩ Cancelled. Staying on ${PROVIDER:-nordvpn}."
+                    return 1
+                fi
+            fi
+        elif [ -f "${PROVIDERS_DIR}/${norm_v}.sh" ]; then
+            local has_vk=0
+            if vault_has_secret "$norm_v" && is_wireguard_private_key_valid "$(vault_get_secret "$norm_v")"; then
+                has_vk=1
+            fi
+            if [ "$has_vk" -eq 0 ]; then
+                echo "🔑 No verified WireGuard® Private Key"
+                echo "   in Vault for $(title_case "$norm_v")."
+                local _cli_k=""
+                if _cli_k=$(read_masked_input "44-char Key (0 to cancel): "); then
+                    _cli_k=$(printf '%s' "$_cli_k" | tr -d '\r ')
+                    if is_wireguard_private_key_valid "$_cli_k"; then
+                        vault_store_secret "$norm_v" "$_cli_k"
+                        has_vk=1
+                    fi
+                fi
+                unset -v _cli_k
+                if [ "$has_vk" -eq 0 ]; then
+                    echo "❌ Valid Private Key required first." >&2
+                    echo "   Staying on ${PROVIDER:-nordvpn}." >&2
+                    return 1
+                fi
+            fi
+        fi
+    fi
+    out=$(sh "${HELPERS_DIR}/settings_api.sh" --set "$key" "$val" 2>/dev/null)
+    msg=$(echo "$out" | sed -n 's/.*"message":"\([^"]*\)".*/\1/p')
+    case "$out" in
+        *'"status":"ok"'*)
+            echo "✓ ${msg:-Setting applied.}"
+            return 0
+            ;;
+    esac
+    echo "❌ ${msg:-Could not apply setting.}" >&2
+    return 1
+}
+
+collect_cockpit_tunnel_state() {
+    CS_IFACE="${INTERFACE:-$(detect_interface)}"
+    CS_HOST=$(uci -q get network.${CS_IFACE}.endpoint_host)
+    CS_MTU=$(uci -q get network.${CS_IFACE}.mtu)
+    local active_pk=$(uci -q get network.${CS_IFACE}.public_key)
+    [ -z "$active_pk" ] && active_pk=$(wg show "${CS_IFACE}" peers 2>/dev/null | head -n1)
+
+    resolve_active_identity
+    CS_ACT_ID="$ACT_ID"
+    CS_ACT_HOST="$ACT_HOST"
+    CS_ACT_PROF="$ACT_PROF"
+    CS_DISP_NAME="${CS_ACT_HOST:-$CS_ACT_ID}"
+    [ -z "$CS_DISP_NAME" ] && CS_DISP_NAME="$CS_HOST"
+
+    local diff=$(get_handshake_age "$active_pk" "${CS_IFACE}")
+    local hs_limit=$(get_handshake_timeout)
+    CS_IS_UP=0
+    CS_ACT_PROTO=$(get_config_value "ACTIVE_TUNNEL_PROTO" "wg")
+    CS_OVPN_UP=0
+    if [ "$CS_ACT_PROTO" = "ovpn" ] || { ip -br link show tun_ovpn 2>/dev/null | grep -qE 'UP|UNKNOWN' && ip -4 addr show tun_ovpn 2>/dev/null | grep -q 'inet '; }; then
+        if ip -4 addr show tun_ovpn 2>/dev/null | grep -q 'inet '; then
+            CS_OVPN_UP=1
+            CS_IS_UP=1
+        fi
+    fi
+    CS_RUNWAY_DISP="⚪ Idle (Disconnected)"
+    if [ "$CS_OVPN_UP" -eq 1 ]; then
+        local ovpn_p=$(get_config_value "TUNNEL_PROTOCOL" "openvpn_udp")
+        if [ "$ovpn_p" = "openvpn_tcp" ]; then
+            CS_RUNWAY_DISP="🟢 Clear (OpenVPN TCP :443)"
+        else
+            CS_RUNWAY_DISP="🟢 Clear (OpenVPN tun_ovpn)"
+        fi
+        CS_IFACE="tun_ovpn"
+        CS_MTU=$(cat /sys/class/net/tun_ovpn/mtu 2>/dev/null || echo "${CS_MTU:-1500}")
+    elif [ -n "$CS_HOST" ] && [ "$diff" -ge 0 ] && [ "$diff" -le "$hs_limit" ]; then
+        CS_RUNWAY_DISP="🟢 Clear (Handshake ${diff}s)"
+        CS_IS_UP=1
+    elif [ -n "$CS_HOST" ] && [ "$diff" -gt "$hs_limit" ]; then
+        CS_RUNWAY_DISP="🔴 Closed (${diff}s stale)"
+    fi
+
+    CS_KS_STATUS=$(get_killswitch_status)
+    CS_KS_DISP="🟢 Sealed (Strict)"
+    [ "$CS_KS_STATUS" != "1" ] && CS_KS_DISP="🔴 Unsealed (Off)"
+
+    local act_prov=$(get_active_session_var "ACTIVE_PROVIDER" "${PROVIDER:-nordvpn}")
+    local cfg_prov="${PROVIDER:-nordvpn}"
+    CS_ACT_PROV="$act_prov"
+    CS_PROV_DISP=$(title_case "$act_prov")
+    CS_CFG_PROV_DISP=$(title_case "$cfg_prov")
+    CS_PROV_MISMATCH=0
+    local _ap_lc _cp_lc
+    _ap_lc=$(printf '%s' "$act_prov" | tr 'A-Z' 'a-z')
+    _cp_lc=$(printf '%s' "$cfg_prov" | tr 'A-Z' 'a-z')
+    if [ "$CS_IS_UP" -eq 1 ] && [ -n "$_ap_lc" ] && [ -n "$_cp_lc" ] && [ "$_ap_lc" != "$_cp_lc" ]; then
+        CS_PROV_MISMATCH=1
+    fi
+    local act_desc=$(get_active_session_var "ACTIVE_DESC")
+
+    CS_FULL_GATE=""
+    if [ -n "$CS_DISP_NAME" ] && [ "$CS_RUNWAY_DISP" != "⚪ Idle (Disconnected)" ]; then
+        local term_icon="⚡ "
+        local g_name="$CS_DISP_NAME"
+        if echo "$act_desc $CS_ACT_PROF $g_name" | grep -qi 'pool'; then
+            term_icon="🌐 "
+        fi
+        if echo "$g_name" | grep -qi 'pool' && echo "$CS_ACT_ID" | grep -q '\.'; then
+            g_name="$CS_ACT_ID"
+        fi
+        if [ "${#g_name}" -gt 23 ]; then
+            g_name="$(printf '%s' "$g_name" | cut -c1-22)…"
+        fi
+        CS_FULL_GATE="${term_icon}${g_name}"
+    fi
+
+    CS_CONF_LINE=""
+    if [ "$CS_OVPN_UP" -eq 1 ] || [ "$CS_ACT_PROTO" = "ovpn" ]; then
+        local _ov_prof="${CS_ACT_PROF:-$(get_config_value "ACTIVE_OVPN_PROFILE" "$(get_config_value "OVPN_ACTIVE_PROFILE" "")")}"
+        [ -n "$_ov_prof" ] && CS_CONF_LINE="📁 ${_ov_prof%.ovpn}.ovpn"
+    elif [ -n "$CS_ACT_PROF" ]; then
+        CS_CONF_LINE="📁 ${CS_ACT_PROF%.conf}.conf"
+    fi
+}
+
+show_status() {
+    local is_menu_mode="$1"
+    load_config
+    INTERFACE=$(detect_interface)
+    ensure_wan_context
+
+    local pub_ip=$(get_public_ip)
+    local loc_string=$(get_ip_geolocation "$pub_ip")
+
+    clear_screen
+    local disc_mode
+    disc_mode=$(get_config_value "DISCREET_MODE" "0")
+    hr
+    if [ "$disc_mode" = "1" ]; then
+        echo "      🖥️  SYSTEM GATEWAY STATUS 🖥️       "
+    else
+        echo "       ✈️  WGOPILOT FLIGHT STATUS ✈️      "
+    fi
+    hr
+    collect_cockpit_tunnel_state
+    INTERFACE="$CS_IFACE"
+    echo "Version     : v${WGOPILOT_VERSION:-1.0.0}"
+    if [ -f "${UPDATE_STATUS_CACHE:-/tmp/wgopilot_update_status}" ]; then
+        local st_upd_avail="" st_lat_ver="" st_upd_rb="" st_upd_rec=""
+        local _cr=$(printf '\r')
+        local _uk _uv
+        while IFS='=' read -r _uk _uv || [ -n "$_uk" ]; do
+            _uv="${_uv%$_cr}"
+            _uv="${_uv#\"}"; _uv="${_uv%\"}"
+            _uv="${_uv#\'}"; _uv="${_uv%\'}"
+            case "$_uk" in
+                UPDATE_AVAILABLE) st_upd_avail="${_uv%% *}" ;;
+                LATEST_VERSION) st_lat_ver="${_uv%% *}" ;;
+                ROLLED_BACK) st_upd_rb="${_uv%% *}" ;;
+                LAST_UPDATE_RECOMMENDATION) st_upd_rec="$_uv" ;;
+            esac
+        done < "${UPDATE_STATUS_CACHE:-/tmp/wgopilot_update_status}"
+        if [ "$st_upd_rb" = "1" ]; then
+            echo "⚠️ Rollback: Kept v${WGOPILOT_VERSION:-1.0.0} intact"
+            [ -n "$st_upd_rec" ] && wrap_banner_line "Fix: ${st_upd_rec}" 38 "   " "   "
+            echo "   Auto-Fix: wgopilot update --fix"
+            echo "   Retry   : wgopilot update"
+        elif [ "$st_upd_avail" = "1" ] && [ -n "$st_lat_ver" ] && [ "$st_lat_ver" != "${WGOPILOT_VERSION:-1.0.0}" ]; then
+            echo "⬆️ Update v${st_lat_ver}: wgopilot update"
+        fi
+    fi
+    if [ "$CS_RUNWAY_DISP" != "⚪ Idle (Disconnected)" ]; then
+        if [ "$disc_mode" = "1" ]; then
+            echo "Gateway     : Upstream L3 Link"
+        else
+            echo "Flying with : $(printf '%s' "$CS_PROV_DISP" | cut -c1-28)"
+            if [ "$CS_PROV_MISMATCH" -eq 1 ]; then
+                echo "Next Prov   : $(printf '%s' "$CS_CFG_PROV_DISP" | cut -c1-17) (pending)"
+            fi
+        fi
+    elif [ "$disc_mode" != "1" ]; then
+        echo "Provider    : $(printf '%s' "$CS_CFG_PROV_DISP" | cut -c1-28)"
+    fi
+    wrap_banner_line "${loc_string:-Unavailable}" 28 "Destination : " "              "
+    if [ -n "$CS_FULL_GATE" ]; then
+        echo "Gate        : ${CS_FULL_GATE}"
+    else
+        echo "Gate        : None (Direct WAN)"
+    fi
+    if [ "$disc_mode" = "1" ]; then
+        echo "WAN Link    : ${CS_RUNWAY_DISP}"
+        echo "Link Fail-S : ${CS_KS_DISP}"
+    else
+        echo "Runway (VPN): ${CS_RUNWAY_DISP}"
+        echo "Cabin Seal  : ${CS_KS_DISP} (KS)"
+    fi
+    if [ "$CS_IS_UP" -eq 0 ] && [ "$CS_KS_STATUS" = "1" ]; then
+        echo "Skies (WAN) : 🔒 Sealed by Cabin Seal"
+        echo "LAN Internet: Blocked by Cabin Seal"
+    fi
+    echo "Interface   : ${CS_IFACE} (MTU ${CS_MTU:-Default})"
+    if [ "$CS_IS_UP" -eq 1 ] && [ "$disc_mode" != "1" ]; then
+        echo "VPN Exit IP : ${pub_ip:-Unavailable}"
+    else
+        echo "ISP/WAN IP  : ${pub_ip:-Unavailable}"
+    fi
+    if [ -n "$CS_CONF_LINE" ]; then
+        if [ "${#CS_CONF_LINE}" -gt 28 ]; then
+            echo "Config File : $(printf '%s' "$CS_CONF_LINE" | cut -c1-27)…"
+        else
+            echo "Config File : ${CS_CONF_LINE}"
+        fi
+    fi
+    local pf_port=$(get_active_port_forward_port 2>/dev/null)
+    if [ -n "$pf_port" ]; then
+        local pf_target=$(get_config_value "PORT_FORWARD_TARGET_IP")
+        if [ -n "$pf_target" ]; then
+            echo "Port Forward: 🔌 ${pf_port} -> ${pf_target}"
+        else
+            echo "Port Forward: 🔌 ${pf_port} (Router)"
+        fi
+    fi
+
+    local ap_adv=$(get_autopilot_advisory 1800)
+    if [ -n "$ap_adv" ]; then
+        local adv_code=$(echo "$ap_adv" | cut -d'|' -f1)
+        local adv_target=$(echo "$ap_adv" | cut -d'|' -f2 | cut -c1-22)
+        local adv_age=$(echo "$ap_adv" | cut -d'|' -f3)
+        local adv_reason=$(echo "$ap_adv" | cut -d'|' -f4-)
+        hd
+        echo " ⚠️  AUTOPILOT ADVISORY (${adv_age}):"
+        case "$adv_code" in
+            POOL_REFRESH)                  echo "    🔄 Pool Refresh: ${adv_target}" ;;
+            STANDBY_SWAP|SWAPPED)          echo "    ⚡ Standby Swap: ${adv_target}" ;;
+            THROTTLE_SWAP)                 echo "    📉 Loss/RTT Swap: ${adv_target}" ;;
+            FAILOVER_GATE|REROUTED)        echo "    🔄 Failover Gate: ${adv_target}" ;;
+            STEALTH_FALLBACK)              echo "    🛡️ Stealth TCP: ${adv_target}" ;;
+            OVPN_RESTARTED)                echo "    🔄 OpenVPN Healed: ${adv_target}" ;;
+            OVPN_FAILOVER)                 echo "    🔄 OpenVPN Swap: ${adv_target}" ;;
+            OVPN_EXHAUSTED)                echo "    🚨 OVPN->WG Swap: ${adv_target}" ;;
+            WAN_OUTAGE)                    echo "    📡 WAN Restored: ${adv_target}" ;;
+            CLOCK_SYNC)                    echo "    🕒 Clock Synced: ${adv_target}" ;;
+            TOD_ROTATION|FLIGHT_SCHEDULE)  echo "    🕒 Scheduled Hop: ${adv_target}" ;;
+            DEVICE_BEDTIME)                echo "    🌙 Bedtime Rule: ${adv_target}" ;;
+            PEER_CONNECTED)                echo "    📱 Peer Online: ${adv_target}" ;;
+            FAILOVER_FAIL|CONF_DUAL_DOWN)  echo "    🔴 Outage/Retry: ${adv_target}" ;;
+            CONF_RESTORED|HEALED)          echo "    🟢 Tunnel Healed: ${adv_target}" ;;
+            *)                             echo "    ⚠️ Event: ${adv_target}" ;;
+        esac
+        [ -n "$adv_reason" ] && wrap_banner_line "Reason: ${adv_reason}" 37 "    " "      " | cut -c1-42
+    fi
+    if [ -f /tmp/wgopilot_deadman_boot.pid ] || { [ "$(get_config_value "COLD_BOOT_GUARD" "off")" = "deadman_10m" ] && [ ! -f /tmp/wgopilot_boot_confirmed ]; }; then
+        hd
+        echo " ⏳ Boot Dead-Man Guard Active!"
+    fi
+    echo ""
+    if [ "${CS_OVPN_UP:-0}" -eq 1 ]; then
+        local _ov_ip _ov_rx=0 _ov_tx=0 _ov_rem="" _ov_xfer=""
+        _ov_ip=$(ip -4 addr show dev tun_ovpn 2>/dev/null | awk '/inet / {print $2; exit}')
+        [ -r /sys/class/net/tun_ovpn/statistics/rx_bytes ] && read -r _ov_rx < /sys/class/net/tun_ovpn/statistics/rx_bytes 2>/dev/null
+        [ -r /sys/class/net/tun_ovpn/statistics/tx_bytes ] && read -r _ov_tx < /sys/class/net/tun_ovpn/statistics/tx_bytes 2>/dev/null
+        _ov_xfer=$(awk -v r="${_ov_rx:-0}" -v t="${_ov_tx:-0}" 'BEGIN {
+            split("B KB MB GB TB", u, " ");
+            ri=1; while(r>=1024 && ri<5){r/=1024; ri++}
+            ti=1; while(t>=1024 && ti<5){t/=1024; ti++}
+            if (ri == 1) fmt_r = "%d %s"; else fmt_r = "%.2f %s"
+            if (ti == 1) fmt_t = "%d %s"; else fmt_t = "%.2f %s"
+            printf fmt_r " rx, " fmt_t " tx", r, u[ri], t, u[ti]
+        }')
+        if [ -r /tmp/wgopilot_ovpn_run.ovpn ]; then
+            _ov_rem=$(awk '/^[ \t]*remote[ \t]+/ { if ($3 != "") print $2 ":" $3; else print $2; exit }' /tmp/wgopilot_ovpn_run.ovpn 2>/dev/null)
+        fi
+        [ -z "$_ov_rem" ] && _ov_rem="${CS_ACT_HOST:-$CS_ACT_ID}"
+        echo "interface: tun_ovpn (OpenVPN®)"
+        echo "  tunnel ip: ${_ov_ip:-N/A}"
+        if [ -n "$_ov_rem" ]; then
+            if [ "${#_ov_rem}" -gt 30 ]; then
+                echo "  endpoint: $(printf '%s' "$_ov_rem" | cut -c1-29)…"
+            else
+                echo "  endpoint: ${_ov_rem}"
+            fi
+        fi
+        echo "  transfer: ${_ov_xfer}"
+    else
+        wg show "${INTERFACE}" 2>/dev/null | sed \
+            -e 's/\(peer: \)[A-Za-z0-9+\/=]*/\1[PEER-PUBKEY-PROTECTED]/g' \
+            -e 's/\(public key: \)[A-Za-z0-9+\/=]*/\1[LOCAL-PUBKEY-PROTECTED]/g' \
+            -e 's/^[[:space:]]*transfer: \([0-9.]* [A-Za-z]*\) received, \([0-9.]* [A-Za-z]*\) sent/  rx: \1 \/ tx: \2/' \
+            -e 's/^[[:space:]]*latest handshake: /  handshake: /' \
+            -e 's/ hours\{0,1\}/h/g; s/ minutes\{0,1\}/m/g; s/ seconds\{0,1\}/s/g'
+    fi
+    hr
+    echo ""
+
+    if [ "$is_menu_mode" = "--menu" ]; then
+        next_actions \
+            "A|🔒 Toggle Cabin Seal" \
+            "V|🛡️  Verify (Leak test)"
+        case "$NEXT_ACT" in
+            a)
+                local _ks=$(get_killswitch_status)
+                if [ "$_ks" = "1" ]; then
+                    if confirm_killswitch_off; then
+                        set_killswitch_state 0
+                    fi
+                else
+                    set_killswitch_state 1
+                fi
+                ;;
+            v)
+                launch_tool leak-test
+                return $?
+                ;;
+            00) return 99 ;;
+        esac
+        return 0
+    fi
+    return 0
+}
+
+show_cli_usage() {
+    {
+    echo "Start Here: wgopilot (Cockpit)"
+    echo "  wgopilot -fw (Wizards)"
+    echo "  wgopilot doctor (Self-check)"
+    hd
+    echo "Usage:"
+    echo "  wgopilot            Cockpit dashboard"
+    echo "  wgopilot <target>   Fly to city:cc/code"
+    echo "  wgopilot up / on    Connect VPN"
+    echo "  wgopilot down / off Disconnect VPN"
+    echo "  wgopilot pause [m]  Pause tunnel (WAN)"
+    echo "  wgopilot resume     Resume tunnel"
+    echo "  wgopilot rotate     Rotate VPN IP"
+    echo "  wgopilot status     Flight status"
+    echo "  wgopilot -v         Version & updates"
+    echo "  wgopilot update     Check/apply updates"
+    echo "  wgopilot ovpn       OpenVPN engine/menu"
+    echo "  wgopilot doctor     Self-check & repair"
+    echo "  wgopilot web        Web Cockpit URL/fix"
+    echo "  wgopilot -s <alias> List target servers"
+    echo "  wgopilot -o         Router settings"
+    echo "  wgopilot -p/bypass  Split-tunnel/bypass"
+    echo "  wgopilot -pf        NAT-PMP port forward"
+    echo "  wgopilot -srv       Inbound WG server"
+    echo "  wgopilot -t / -sp   Benchmarker / Speed"
+    echo "  wgopilot -w         Autopilot (Watchdog)"
+    echo "  wgopilot standby    Warm standby peer"
+    echo "  wgopilot audit      Security/leak audit"
+    echo "  wgopilot --deals    Deals & referrals"
+    echo "  wgopilot -a         Airport aliases"
+    echo "  wgopilot -k / vault Key & Vault manager"
+    echo "  wgopilot -b         Backup wizard"
+    echo "  wgopilot -d         Diagnostics"
+    echo "  wgopilot -f         Firewall & killsw"
+    echo "  wgopilot -cf / -im  Saved / import .conf"
+    echo "  wgopilot --notify   Push/webhook alerts"
+    echo "  wgopilot --usage    Bandwidth & latency"
+    echo "  wgopilot --conflicts Route/DNS conflicts"
+    echo "  wgopilot --notes    Pilot logbook/notes"
+    echo "  wgopilot --doc      Interactive manual"
+    echo "  wgopilot -fw / -qs  Flight Wizards (10)"
+    echo "  wgopilot --setup    Install/repair deps"
+    echo "  wgopilot --repair   Maintenance hangar"
+    echo "  wgopilot optimize   Workload optimizer"
+    echo "  wgopilot mtu / dns  Get/set MTU or DNS"
+    echo "  wgopilot card       Flight card [--save]"
+    echo "  wgopilot --stealth  Anti-DPI framing"
+    echo "  wgopilot --cold-boot Power-loss guard"
+    echo "  wgopilot --captive  Hotel captive portal"
+    echo "  wgopilot --uplink   WAN uplink selector"
+    echo "  wgopilot --awg      AmneziaWG framing"
+    echo "  wgopilot --wol      Wake-on-LAN packet"
+    echo "  wgopilot set <K> <V> Set config setting"
+    echo "  wgopilot get [KEY]  View setting(s)"
+    echo "  wgopilot -h         CLI usage summary"
+    hd
+    echo "Scripting & Automation:"
+    echo "  WGOPILOT_NON_INTERACTIVE=1"
+    echo "    Zero-prompt mode (exits 2 if TTY req)"
+    echo "  wgopilot status --json | get --json"
+    echo "  wgopilot get <KEY> [--raw|--json]"
+    echo "  wgopilot set --keys   All 69 config keys"
+    echo "  wgopilot metrics [--json]  Prometheus"
+    echo "  wgopilot --killswitch on|off|status"
+    echo "  wgopilot --check-drift [--json]"
+    echo "  wgopilot vault status [--json]"
+    echo "  wgopilot -srv list|start|stop|add|qr"
+    hd
+    echo "WireGuard® is a reg. TM of J.A. Donenfeld"
+    echo "OpenVPN® is a reg. TM of OpenVPN Inc."
+    echo "OpenWrt® is a reg. TM of SPI, Inc."
+    } | render_cli_text
+    return 0
+}
+
+uninstall_tool() {
+    local wiz="${HELPERS_DIR}/uninstall_wizard.sh"
+    if [ -f "$wiz" ]; then
+        sh "$wiz" "$@"
+        exit $?
+    fi
+}
+
+restore_default() {
+    local prov_script=$(get_provider_script)
+    local r_host="" r_ip="" r_port="" rec_key=""
+    if [ -x "$prov_script" ] || [ -f "$prov_script" ]; then
+        local rec_out=$(sh "$prov_script" get_recommended 2>/dev/null)
+        r_host=$(echo "$rec_out" | grep '^HOSTNAME=' | head -n1 | cut -d'=' -f2-)
+        r_ip=$(echo "$rec_out" | grep '^IP=' | head -n1 | cut -d'=' -f2-)
+        r_port=$(echo "$rec_out" | grep '^PORT=' | head -n1 | cut -d'=' -f2-)
+        rec_key=$(echo "$rec_out" | grep '^PUBKEY=' | head -n1 | cut -d'=' -f2-)
+        [ -z "$r_port" ] && r_port=$(get_provider_default_port "$prov_script")
+    fi
+
+    local target_host="${r_ip:-$r_host}"
+
+    if [ -n "$target_host" ] && [ -n "$rec_key" ]; then
+        echo "🚨 Restoring provider default endpoint..."
+        echo "   Target: ${r_host:-$target_host}:${r_port}"
+        "$BACKUP_HELPER" --auto-backup 2>/dev/null
+        ensure_wan_dns_route
+        apply_endpoint_config "$target_host" "$r_port" "$rec_key" "Recommended Default (${r_host:-$target_host})"
+        return $?
+    fi
+
+    local cfg_canary_host="${DEFAULT_HOST:-$(get_config_value "DEFAULT_CANARY_HOST" "")}"
+    local cfg_canary_key="${DEFAULT_KEY:-$(get_config_value "DEFAULT_CANARY_KEY" "")}"
+    if [ -n "$cfg_canary_host" ] && [ -n "$cfg_canary_key" ] && is_wireguard_key_valid "$cfg_canary_key"; then
+        echo "🚨 Restoring configured emergency endpoint..."
+        echo "   Target: $cfg_canary_host"
+        "$BACKUP_HELPER" --auto-backup 2>/dev/null
+        ensure_wan_dns_route
+        apply_endpoint_config "$cfg_canary_host" "${DEFAULT_WG_PORT:-51820}" "$cfg_canary_key" "Configured Default ($cfg_canary_host)"
+        return $?
+    fi
+
+    local last_ip last_host last_pk last_port iface_cur
+    iface_cur="${INTERFACE:-$(detect_interface)}"
+    last_ip=$(get_active_session_var "LAST_IP")
+    last_host=$(get_active_session_var "LAST_HOSTNAME")
+    [ -z "$last_host" ] && last_host=$(get_active_session_var "LAST_ENDPOINT_DOMAIN")
+    last_pk=$(get_active_session_var "LAST_PUBKEY")
+    [ -z "$last_ip" ] && last_ip=$(uci -q get "network.${iface_cur}.endpoint_host" 2>/dev/null)
+    [ -z "$last_pk" ] && last_pk=$(uci -q get "network.${iface_cur}.public_key" 2>/dev/null)
+    last_port=$(uci -q get "network.${iface_cur}.endpoint_port" 2>/dev/null)
+    last_port="${last_port:-${r_port:-${DEFAULT_WG_PORT:-51820}}}"
+    local last_target="${last_ip:-$last_host}"
+    if [ -n "$last_target" ] && [ -n "$last_pk" ] && is_wireguard_key_valid "$last_pk"; then
+        echo "🚨 Restoring last healthy endpoint..."
+        echo "   Target: ${last_host:-$last_target}:${last_port}"
+        "$BACKUP_HELPER" --auto-backup 2>/dev/null
+        ensure_wan_dns_route
+        apply_endpoint_config "$last_target" "$last_port" "$last_pk" "Last Healthy (${last_host:-$last_target})"
+        return $?
+    fi
+
+    local saved_cf=""
+    saved_cf=$(find "${CONFIG_DIR}/${PROVIDER}" "${CONFIG_DIR}" -type f ! -path "*/inbound_server/*" -name "*.conf" 2>/dev/null | head -n1)
+    if [ -n "$saved_cf" ] && [ -f "${HELPERS_DIR}/config_picker.sh" ]; then
+        echo "🚨 Restoring saved profile for ${PROVIDER:-custom} ($(basename "$saved_cf"))..."
+        "$BACKUP_HELPER" --auto-backup 2>/dev/null
+        sh "${HELPERS_DIR}/config_picker.sh" --connect "$saved_cf"
+        return $?
+    fi
+
+    echo "❌ Could not query ${PROVIDER:-provider} API (offline or unreachable) and no last-healthy server or local .conf profile was found." >&2
+    return 1
+}
+
+run_connection() {
+    local _own_lock=0
+    if [ "$STANDALONE_MODE" != "--list-servers" ]; then
+        confirm_away_mode_change "Switch VPN Destination (${TARGET:-Server})" || return 1
+        if ! is_wgopilot_lock_held_by_lineage; then
+            if ! is_wgopilot_locked || [ -f "${LOCKFILE}.d/rpcd_prelock" ]; then
+                acquire_wgopilot_lock "switchDestination" && _own_lock=1 || { echo "⚠️ Another WGOPilot operation is currently in progress. Please retry in a moment." >&2; return 1; }
+            else
+                echo "⚠️ Another WGOPilot operation is currently in progress. Please retry in a moment." >&2
+                return 1
+            fi
+        fi
+    fi
+    if [ "${WGOPILOT_NO_TUI:-0}" != "1" ]; then
+        "$KEY_HELPER" --check 2>/dev/null
+    fi
+
+    local conf_file=""
+    if [ -n "$MATCH_CONF" ] && [ -f "$MATCH_CONF" ]; then
+        conf_file="$MATCH_CONF"
+    else
+        local _allow_conf_lookup=0
+        case "$TARGET" in
+            *.conf|*/*) _allow_conf_lookup=1 ;;
+        esac
+        if ! is_provider_automated "${PROVIDER:-nordvpn}" || [ "${GATE_SELECT:-}" = "custom" ]; then
+            _allow_conf_lookup=1
+        fi
+        if [ "$_allow_conf_lookup" = "1" ]; then
+            local _r_base
+            _r_base=$(basename "$TARGET")
+            for _cand in \
+                "${CONFIG_DIR}/custom/outbound_vpn/${_r_base}.conf" \
+                "${CONFIG_DIR}/custom/outbound_vpn/${_r_base}" \
+                "${CONFIG_DIR}/custom/${_r_base}.conf" \
+                "${CONFIG_DIR}/custom/${_r_base}" \
+                "${CONFIG_DIR}/custom/${TARGET}.conf" \
+                "${CONFIG_DIR}/custom/${TARGET}" \
+                "${CONFIG_DIR}/${TARGET}.conf" \
+                "${CONFIG_DIR}/${TARGET}"; do
+                if [ -f "$_cand" ]; then
+                    conf_file="$_cand"
+                    break
+                fi
+            done
+            if [ -z "$conf_file" ] && [ -f "$TARGET" ]; then
+                conf_file="$TARGET"
+            fi
+            if [ -z "$conf_file" ]; then
+                conf_file=$(find "${CONFIG_DIR}/custom" -type f ! -path "*/inbound_server/*" ! -path "*/standby/*" \( -iname "${_r_base}.conf" -o -iname "${_r_base}" \) 2>/dev/null | head -n1)
+            fi
+            if [ -z "$conf_file" ]; then
+                conf_file=$(find "$CONFIG_DIR" -type f ! -path "*/inbound_server/*" ! -path "*/standby/*" \( -iname "${_r_base}.conf" -o -iname "${_r_base}" \) 2>/dev/null | head -n1)
+            fi
+        fi
+    fi
+
+    clear_screen
+    local gate_mode=$(get_gate_select_mode)
+    local disp_target=$(format_target_display "$TARGET")
+    if [ "$gate_mode" = "manual" ] || [ "$STANDALONE_MODE" = "--list-servers" ]; then
+        echo "🔍 Fetching gates: $disp_target"
+    elif [ "$gate_mode" = "server" ]; then
+        echo "🔍 Fastest server: $disp_target"
+    elif [ "$gate_mode" = "dedicated" ]; then
+        echo "🔍 Dedicated gate: $disp_target"
+    else
+        echo "🔍 Pool gateway: $disp_target"
+    fi
+
+    local is_rotate="0"
+    [ "${WGOPILOT_ROTATE_IP:-0}" = "1" ] && [ "$STANDALONE_MODE" != "--list-servers" ] && is_rotate="1"
+    local curr_ep=$(uci -q get network.${INTERFACE}.endpoint_host)
+    local curr_act_host=$(get_active_session_var "ACTIVE_HOSTNAME")
+
+    local resolve_out
+    local _res_tmp="/tmp/wgopilot_resolve.$$.tmp"
+    local res_status=0
+    if [ "$is_rotate" = "1" ] && [ "$gate_mode" = "pool" ]; then
+        run_with_spinner "Resolving ${disp_target}..." sh -c 'WGOPILOT_FORCE_POOL=1 "$1" "$2" "$3" > "$4" 2>&1' _ "$LOOKUP_HELPER" "$TARGET" "$STANDALONE_MODE" "$_res_tmp"
+        res_status=$?
+    elif [ "$is_rotate" = "1" ]; then
+        run_with_spinner "Rotating ${disp_target}..." sh -c 'WGOPILOT_EXCLUDE_HOST="$1" WGOPILOT_EXCLUDE_IP="$2" "$3" "$4" "$5" > "$6" 2>&1' _ "$curr_act_host" "$curr_ep" "$LOOKUP_HELPER" "$TARGET" "$STANDALONE_MODE" "$_res_tmp"
+        res_status=$?
+    else
+        run_with_spinner "Resolving ${disp_target}..." sh -c '"$1" "$2" "$3" > "$4" 2>&1' _ "$LOOKUP_HELPER" "$TARGET" "$STANDALONE_MODE" "$_res_tmp"
+        res_status=$?
+    fi
+    resolve_out=$(cat "$_res_tmp" 2>/dev/null)
+    rm -f "$_res_tmp"
+
+    if [ $res_status -ne 0 ] || [ -z "$resolve_out" ]; then
+        if ! is_physical_wan_online; then
+            echo ""
+            print_preflight_nominal_banner
+            [ "$_own_lock" = "1" ] && release_wgopilot_lock
+            pause "Press Enter to return..."
+            return 1
+        fi
+
+        local err_msg=$(echo "$resolve_out" | grep -i '^ERROR:' | head -n1 | sed 's/^[Ee][Rr][Rr][Oo][Rr]:[ ]*//')
+        local net_diag=$(diagnose_network_health)
+        local diag_desc=$(echo "$net_diag" | cut -d'|' -f2-)
+        display_error_banner \
+            "Target Resolution Failed for '$disp_target'" \
+            "${err_msg:-Could not find destination, alias, or config file matching '$disp_target' (${diag_desc})}" \
+            "Check spelling or add a custom shortcut in $(nav_hint aliases) (Manage Aliases)." \
+            "Browse all officially supported destinations in Option 2." \
+            "If network is offline, check physical WAN connection via $(nav_hint diag)."
+        [ "$_own_lock" = "1" ] && release_wgopilot_lock
+        pause "Press Enter to return..."
+        return 1
+    fi
+
+    local resp_type=$(echo "$resolve_out" | grep '^TYPE=' | cut -d'=' -f2-)
+
+    if [ "$resp_type" = "COUNTRY_MENU" ]; then
+        local cm_cc=$(echo "$resolve_out" | grep '^COUNTRY=' | head -n1 | cut -d'=' -f2-)
+        local cm_cities=$(echo "$resolve_out" | grep '^CITIES=' | head -n1 | cut -d'=' -f2-)
+        if is_interactive_tty; then
+            [ "$_own_lock" = "1" ] && release_wgopilot_lock
+            [ -f "$LOCATION_HELPER" ] && . "$LOCATION_HELPER"
+            pick_location --connect "${cm_cc:-$TARGET}"
+            return $?
+        else
+            local _cm_cc_up="${cm_cc:-$(printf '%s' "$TARGET" | tr 'a-z' 'A-Z')}"
+            local _cm_cc_lc=$(printf '%s' "$_cm_cc_up" | tr 'A-Z' 'a-z')
+            local _cm_first="" _cm_c=""
+            echo "Available cities in ${_cm_cc_up}:"
+            for _cm_c in $cm_cities; do
+                [ -z "$_cm_first" ] && _cm_first="$_cm_c"
+                printf '  • %s:%s\n' "$_cm_c" "$_cm_cc_lc" | cut -c1-42
+            done
+            echo "❌ Country '${_cm_cc_up}' needs a city target." >&2
+            echo "   Pass city:cc (e.g. wgopilot ${_cm_first:-city}:${_cm_cc_lc})" | cut -c1-42 >&2
+            [ "$_own_lock" = "1" ] && release_wgopilot_lock
+            return 2
+        fi
+    fi
+
+    if [ "$resp_type" = "SERVER_LIST" ]; then
+        if [ "$STANDALONE_MODE" = "--list-servers" ] && ! is_interactive_tty; then
+            echo "$resolve_out" | awk -F'|' '
+                /^SERVERS_BEGIN/{flag=1;next}
+                /^SERVERS_END/{flag=0}
+                flag && $1 != "" {
+                    printf "  • %-22s %3s%%\n", substr($1, 1, 22), ($3 != "" ? $3 : "0")
+                }'
+            [ "$_own_lock" = "1" ] && release_wgopilot_lock
+            return 0
+        fi
+        if ! is_interactive_tty; then
+            local pool_h=$(echo "$resolve_out" | grep '^POOL_HOST=' | cut -d'=' -f2-)
+            local res_c=$(echo "$resolve_out" | grep '^CITY=' | cut -d'=' -f2-)
+            local res_cc=$(echo "$resolve_out" | grep '^COUNTRY_CODE=' | cut -d'=' -f2-)
+            local res_cid=$(echo "$resolve_out" | grep '^COUNTRY_ID=' | cut -d'=' -f2-)
+            local eff_c="${res_c}${res_cc:+:${res_cc}}"
+            local s_port=$(get_provider_default_port)
+            if [ "$(get_gate_select_mode)" = "pool" ] && [ -n "$pool_h" ]; then
+                local _prov_s=$(get_provider_script "${PROVIDER:-nordvpn}")
+                if [ -f "$_prov_s" ]; then
+                    local _p_out _p_ip _p_pk _p_host
+                    _p_out=$(sh "$_prov_s" get_city_pool "$res_cid" "$res_c" "$res_cc" 2>/dev/null)
+                    _p_ip=$(printf '%s\n' "$_p_out" | grep '^IP=' | cut -d'=' -f2-)
+                    _p_pk=$(printf '%s\n' "$_p_out" | grep '^PUBKEY=' | cut -d'=' -f2-)
+                    _p_host=$(printf '%s\n' "$_p_out" | grep '^HOSTNAME=' | cut -d'=' -f2-)
+                    if [ -n "$_p_pk" ] && { [ -n "$_p_ip" ] || [ -n "$_p_host" ]; }; then
+                        local _p_same=0
+                        if [ "$is_rotate" = "1" ]; then
+                            if [ -n "$curr_ep" ] && [ -n "$_p_ip" ] && [ "$_p_ip" = "$curr_ep" ]; then
+                                _p_same=1
+                            elif [ -z "$_p_ip" ] && [ -n "$curr_act_host" ] && [ "$_p_host" = "$curr_act_host" ]; then
+                                _p_same=1
+                            fi
+                        fi
+                        if [ "$_p_same" = "0" ]; then
+                            set_active_session_var "ACTIVE_TARGET" "$TARGET"
+                            apply_endpoint_config "${_p_ip:-$_p_host}" "$s_port" "$_p_pk" "${_p_host:-$pool_h}" "" "" "" "" "" "${_p_host:-$pool_h}" "${eff_c:-$TARGET}" "${PROVIDER:-nordvpn}"
+                            local _ap_rc=$?
+                            [ "$_own_lock" = "1" ] && release_wgopilot_lock
+                            [ "$_ap_rc" -eq 0 ] && [ -f "${HELPERS_DIR}/backup_manager.sh" ] && ( ( trap - EXIT INT TERM HUP; sh "${HELPERS_DIR}/backup_manager.sh" --auto-backup ) </dev/null >/dev/null 2>&1 & )
+                            return $_ap_rc
+                        fi
+                    fi
+                fi
+            fi
+            local top_line=""
+            if [ "$is_rotate" = "1" ] && { [ -n "$curr_act_host" ] || [ -n "$curr_ep" ]; }; then
+                local _eh_lc
+                _eh_lc=$(printf '%s' "$curr_act_host" | tr 'A-Z' 'a-z' | tr -d '\r\n ')
+                top_line=$(echo "$resolve_out" | awk -F'|' -v eh="$_eh_lc" -v ei="$curr_ep" '
+                    /^SERVERS_BEGIN/{flag=1;next}
+                    /^SERVERS_END/{flag=0}
+                    flag {
+                        h = tolower($1); gsub(/[ \r\n]/, "", h)
+                        ip = $2; gsub(/[ \r\n]/, "", ip)
+                        if ((eh != "" && h == eh) || (ei != "" && ip == ei)) next
+                        print $0
+                        exit
+                    }
+                ')
+            fi
+            [ -z "$top_line" ] && top_line=$(echo "$resolve_out" | awk '/^SERVERS_BEGIN/{flag=1;next}/^SERVERS_END/{flag=0}flag' | head -n1)
+            if [ -n "$top_line" ]; then
+                local s_host=$(echo "$top_line" | cut -d'|' -f1)
+                local s_ip=$(echo "$top_line" | cut -d'|' -f2)
+                local s_pk=$(echo "$top_line" | cut -d'|' -f4)
+                local eff_h="$s_host"
+                set_active_session_var "ACTIVE_TARGET" "$TARGET"
+                apply_endpoint_config "${s_ip:-$s_host}" "$s_port" "$s_pk" "$eff_h" "" "" "" "" "" "$eff_h" "${eff_c:-$TARGET}" "${PROVIDER:-nordvpn}"
+                local _ap_rc=$?
+                [ "$_own_lock" = "1" ] && release_wgopilot_lock
+                [ "$_ap_rc" -eq 0 ] && [ -f "${HELPERS_DIR}/backup_manager.sh" ] && ( ( trap - EXIT INT TERM HUP; sh "${HELPERS_DIR}/backup_manager.sh" --auto-backup ) </dev/null >/dev/null 2>&1 & )
+                return $_ap_rc
+            fi
+        fi
+        [ "$STANDALONE_MODE" != "--list-servers" ] && set_active_session_var "ACTIVE_TARGET" "$TARGET"
+        [ "$_own_lock" = "1" ] && release_wgopilot_lock
+        [ -f "$SERVER_PICKER_HELPER" ] && . "$SERVER_PICKER_HELPER"
+        server_selection_picker "$resolve_out"
+        return $?
+    fi
+
+    local endpoint=$(echo "$resolve_out" | grep '^ENDPOINT=' | cut -d'=' -f2-)
+    local pubkey=$(echo "$resolve_out" | grep '^PUBKEY=' | cut -d'=' -f2-)
+    local api_ip=$(echo "$resolve_out" | grep '^IP=' | cut -d'=' -f2-)
+    local host_name=$(echo "$resolve_out" | grep '^HOSTNAME=' | cut -d'=' -f2-)
+    local resolved_city=$(echo "$resolve_out" | grep '^CITY=' | cut -d'=' -f2-)
+
+    local host=$(parse_endpoint_host "$endpoint")
+    local port=$(parse_endpoint_port "$endpoint")
+    [ -z "$port" ] && port=$(get_provider_default_port)
+
+    if [ -z "$host" ] || [ -z "$pubkey" ]; then
+        display_error_banner \
+            "Malformed Provider Payload for '$disp_target'" \
+            "Provider response did not contain a valid WireGuard endpoint IP or Public Key." \
+            "Try re-connecting or picking another server in the same destination." \
+            "Rebuild location cache via $(nav_hint cache) or reconnect to a known alias first."
+        [ "$_own_lock" = "1" ] && release_wgopilot_lock
+        pause "Press Enter to return..."
+        return 1
+    fi
+
+    [ "$STANDALONE_MODE" != "--list-servers" ] && set_active_session_var "ACTIVE_TARGET" "$TARGET"
+
+    if [ "$is_rotate" = "1" ] && [ -z "$conf_file" ]; then
+        local _same_ep=0
+        if [ -n "$curr_ep" ] && { [ "$host" = "$curr_ep" ] || { [ -n "$api_ip" ] && [ "$api_ip" = "$curr_ep" ]; }; }; then
+            _same_ep=1
+        elif [ -z "$curr_ep" ] && [ -n "$curr_act_host" ] && [ -n "$host_name" ] && [ "$host_name" = "$curr_act_host" ]; then
+            _same_ep=1
+        fi
+        if [ "$_same_ep" = "1" ]; then
+            local _alt_target="${resolved_city:-$TARGET}" _alt_out="" _alt_rc=1
+            local _alt_type="" _alt_ep="" _alt_pk="" _alt_ip="" _alt_hn="" _alt_city="" _alt_host="" _alt_port=""
+            _alt_out=$(WGOPILOT_FORCE_POOL=0 WGOPILOT_FORCE_SERVER=1 WGOPILOT_EXCLUDE_HOST="$curr_act_host" WGOPILOT_EXCLUDE_IP="$curr_ep" "$LOOKUP_HELPER" "$_alt_target" "" 2>&1)
+            _alt_rc=$?
+            if [ "$_alt_rc" -eq 0 ] && [ -n "$_alt_out" ]; then
+                _alt_type=$(printf '%s\n' "$_alt_out" | grep '^TYPE=' | cut -d'=' -f2-)
+                _alt_ep=$(printf '%s\n' "$_alt_out" | grep '^ENDPOINT=' | cut -d'=' -f2-)
+                _alt_host=$(parse_endpoint_host "$_alt_ep")
+            fi
+            if [ "$_alt_type" != "RESOLVED" ] || [ -z "$_alt_host" ] || { [ -n "$curr_ep" ] && [ "$_alt_host" = "$curr_ep" ]; }; then
+                local _act_city
+                _act_city=$(get_active_session_var "ACTIVE_CITY")
+                if [ -n "$_act_city" ] && [ "$_act_city" != "$_alt_target" ] && [ "$_act_city" != "$curr_ep" ]; then
+                    _alt_out=$(WGOPILOT_FORCE_POOL=0 WGOPILOT_FORCE_SERVER=1 WGOPILOT_EXCLUDE_HOST="$curr_act_host" WGOPILOT_EXCLUDE_IP="$curr_ep" "$LOOKUP_HELPER" "$_act_city" "" 2>&1)
+                    _alt_rc=$?
+                    if [ "$_alt_rc" -eq 0 ] && [ -n "$_alt_out" ]; then
+                        _alt_type=$(printf '%s\n' "$_alt_out" | grep '^TYPE=' | cut -d'=' -f2-)
+                        _alt_ep=$(printf '%s\n' "$_alt_out" | grep '^ENDPOINT=' | cut -d'=' -f2-)
+                        _alt_host=$(parse_endpoint_host "$_alt_ep")
+                    fi
+                fi
+            fi
+            if [ "$_alt_type" = "RESOLVED" ] && [ -n "$_alt_host" ]; then
+                _alt_pk=$(printf '%s\n' "$_alt_out" | grep '^PUBKEY=' | cut -d'=' -f2-)
+                _alt_ip=$(printf '%s\n' "$_alt_out" | grep '^IP=' | cut -d'=' -f2-)
+                _alt_hn=$(printf '%s\n' "$_alt_out" | grep '^HOSTNAME=' | cut -d'=' -f2-)
+                _alt_city=$(printf '%s\n' "$_alt_out" | grep '^CITY=' | cut -d'=' -f2-)
+                _alt_port=$(parse_endpoint_port "$_alt_ep")
+                if [ -n "$_alt_pk" ] && { { [ -n "$curr_ep" ] && [ "$_alt_host" != "$curr_ep" ]; } || { [ -z "$curr_ep" ] && [ -n "$_alt_hn" ] && [ "$_alt_hn" != "$curr_act_host" ]; }; }; then
+                    echo "↻ Rotating to alternate server..."
+                    endpoint="$_alt_ep"
+                    pubkey="$_alt_pk"
+                    api_ip="$_alt_ip"
+                    host_name="$_alt_hn"
+                    [ -n "$_alt_city" ] && resolved_city="$_alt_city"
+                    host="$_alt_host"
+                    port="${_alt_port:-$(get_provider_default_port)}"
+                fi
+            fi
+        fi
+    fi
+
+    echo "✓ Target Resolved: ${host_name:-$host} ($host)"
+
+    local active_pk=$(wg show "${INTERFACE}" peers 2>/dev/null | head -n1)
+    [ -z "$active_pk" ] && active_pk=$(get_uci_wg_peer_opt "$INTERFACE" "public_key")
+    local diff=$(get_handshake_age "$active_pk" "${INTERFACE}")
+
+    local is_currently_active=0
+    if [ -n "$curr_ep" ] && { [ "$host" = "$curr_ep" ] || [ "$api_ip" = "$curr_ep" ]; }; then
+        is_currently_active=1
+    elif [ -n "$curr_act_host" ] && [ -n "$host_name" ] && [ "$host_name" = "$curr_act_host" ]; then
+        is_currently_active=1
+    fi
+    if [ "$is_currently_active" -eq 1 ] && [ -n "$pubkey" ] && [ -n "$active_pk" ] && [ "$pubkey" != "$active_pk" ]; then
+        is_currently_active=0
+    fi
+    if [ "$is_currently_active" -eq 1 ] && [ -n "$curr_ep" ] && [ -n "$host" ] && [ "$host" != "$curr_ep" ]; then
+        is_currently_active=0
+    fi
+
+    local is_healthy=0
+    if [ -n "$diff" ] && [ "$diff" -ge 0 ] && [ "$diff" -le "$(get_handshake_timeout)" ]; then
+        is_healthy=1
+    fi
+
+    if [ "$is_rotate" != "1" ] && [ $is_currently_active -eq 1 ] && [ $is_healthy -eq 1 ] && is_interactive_tty; then
+        echo ""
+        hr
+        echo "        ℹ️  SERVER ALREADY ACTIVE         "
+        hr
+        echo " You are already connected to:"
+        echo "   ${host_name:-$host}"
+        echo " Handshake active (${diff}s ago)."
+        hr
+        if is_interactive_tty && ! confirm_prompt "Force a fresh reconnect anyway?" "n"; then
+            echo "⏩ Reconnect skipped. Returning..."
+            [ "$_own_lock" = "1" ] && release_wgopilot_lock
+            sleep 1
+            return 0
+        fi
+    fi
+
+    local c_priv="" c_addr="" c_dns="" c_mtu="" c_prof="" c_psk="" c_ka="" c_aips=""
+    if [ -n "$conf_file" ] && [ -f "$conf_file" ]; then
+        c_priv=$(parse_conf_value "$conf_file" "PrivateKey")
+        c_addr=$(parse_conf_value "$conf_file" "Address")
+        c_dns=$(parse_conf_value "$conf_file" "DNS")
+        c_mtu=$(parse_conf_value "$conf_file" "MTU")
+        c_psk=$(parse_conf_value "$conf_file" "PresharedKey")
+        c_ka=$(parse_conf_value "$conf_file" "PersistentKeepalive")
+        c_aips=$(parse_conf_value "$conf_file" "AllowedIPs")
+        c_prof=$(basename "$conf_file" .conf)
+    fi
+
+    apply_endpoint_config "$host" "$port" "$pubkey" "${host_name:-$host}" "$c_priv" "$c_addr" "$c_dns" "$c_mtu" "$c_prof" "${host_name:-$host}" "${resolved_city:-$TARGET}" "${PROVIDER:-nordvpn}" "$c_psk" "$c_ka" "$c_aips"
+    local _rc_ret=$?
+    unset -v c_priv c_psk
+    [ "$_own_lock" = "1" ] && release_wgopilot_lock
+    [ "$_rc_ret" -eq 0 ] && [ -f "${HELPERS_DIR}/backup_manager.sh" ] && ( ( trap - EXIT INT TERM HUP; sh "${HELPERS_DIR}/backup_manager.sh" --auto-backup ) </dev/null >/dev/null 2>&1 & )
+    return $_rc_ret
+}
+
+diagnostics_menu() {
+    export WGOPILOT_DEPTH=1
+    while true; do
+        clear_screen
+        print_cli_debug_banner
+        local dbg_m_tag=""
+        if is_debug_mode_active; then
+            dbg_m_tag=" [🟢 ON]"
+        elif ! check_debug_ram_ok; then
+            dbg_m_tag=" [🔒 RAM]"
+        fi
+        hr
+        echo "   🩺  DIAGNOSTICS & AUDIT CONSOLE 🩺    "
+        hr
+        echo "📍 Cockpit > Diagnostics & Speed Audit"
+        hd
+        echo_last_msg
+        local _dm_disc=$(get_config_value "DISCREET_MODE" "0")
+        [ "${WGOPILOT_PILOT_UNLOCKED:-0}" = "1" ] && _dm_disc="0"
+        local _dm_ip_lbl="ISP/WAN IP"
+        if [ "$_dm_disc" != "1" ] && is_tunnel_active; then
+            _dm_ip_lbl="VPN Exit IP"
+        fi
+        echo " Quick Checks & Speed:"
+        echo "  1) 🩺 Self-Analyzer (Auto-Fix)"
+        echo "  2) 🛡️  Leak Test (DNS & IPv6)"
+        echo "  3) 🚀 Bandwidth Speedometer"
+        echo "  4) ⚡ Speed Benchmarker (Ping)"
+        echo "  5) 📊 Status & Live ${_dm_ip_lbl}"
+        echo ""
+        echo " Logs, Trends & Advisors:"
+        echo "  6) 📋 Flight Recorder (Autopilot Log)"
+        echo "  7) 📈 Bandwidth & Latency Trends"
+        echo "  8) 🔍 Routing & DNS Conflict Scan"
+        echo "  9) 🏎️  ISP vs VPN Bottleneck"
+        echo " 10) 📏 Auto-MTU & Path Prober"
+        echo " 11) ⚡ DNS Resolver Speed Race"
+        echo " 12) 🔎 Live Device Inspector"
+        echo " 13) 🎯 Workload Optimizer (Profiles)"
+        echo ""
+        echo " Deep Audits & Support:"
+        echo " 14) 🔧 System Diagnostics Probe"
+        echo " 15) 🛠️  Support Recorder${dbg_m_tag}"
+        echo " 16) 🩺 Validated Flight Card"
+        echo " 17) 🏛️  Enterprise Compliance Audit"
+        hr
+        echo_related_hint
+        echo "  0) $(get_menu_exit_label)"
+        hr
+        printf "Option [0/q back, 1-17, J, ?]: "
+        if ! read_choice D_OPT; then export WGOPILOT_DEPTH=0; return 0; fi
+
+        case "$D_OPT" in
+            1) launch_tool diag-analyzer ;;
+            2) run_helper "$LEAK_HELPER" "Automated Leak Test Audit" ;;
+            3) run_helper "$SPEEDO_HELPER" "Speedometer" ;;
+            4) run_helper "$BENCH_HELPER" "Speed Benchmarker" ;;
+            5) show_status --menu ;;
+            6) run_helper "$AUTOPILOT_HELPER" "Autopilot Flight Recorder" "--view-log" ;;
+            7)
+                run_helper "${HELPERS_DIR}/usage_tracker.sh" "Bandwidth & Latency Trends" --menu
+                [ $? -eq 99 ] && { export WGOPILOT_DEPTH=0; return 99; }
+                ;;
+            8)
+                clear_screen
+                sh "${HELPERS_DIR}/conflict_detector.sh" --text
+                next_actions "F|🛠️  Fix & repair drift"
+                case "$NEXT_ACT" in
+                    f) repair_system_integrity text; sleep 1 ;;
+                    00) export WGOPILOT_DEPTH=0; return 99 ;;
+                esac
+                ;;
+            9) clear_screen; run_helper "${ADVISOR_HELPER:-${HELPERS_DIR}/network_advisor.sh}" "Network Advisor" --bottleneck ;;
+            10) clear_screen; run_helper "${ADVISOR_HELPER:-${HELPERS_DIR}/network_advisor.sh}" "Network Advisor" --mtu-probe ;;
+            11) clear_screen; run_helper "${ADVISOR_HELPER:-${HELPERS_DIR}/network_advisor.sh}" "Network Advisor" --dns-race ;;
+            12) clear_screen; run_helper "${ADVISOR_HELPER:-${HELPERS_DIR}/network_advisor.sh}" "Network Advisor" --inspect-device ;;
+            13) run_helper "${OPTIMIZER_HELPER:-${HELPERS_DIR}/optimizer.sh}" "VPN Workload Optimizer" ;;
+            14) run_helper "$DIAG_HELPER" "System Diagnostics" ;;
+            15) run_helper "$DIAG_HELPER" "Support Flight Recorder" "--debug-menu" ;;
+            16) clear_screen; run_helper "${ADVISOR_HELPER:-${HELPERS_DIR}/network_advisor.sh}" "Network Advisor" --health-card ;;
+            17)
+                clear_screen
+                sh "$DIAG_HELPER" --compliance-report
+                pause "Press Enter to return..."
+                ;;
+            [jJ]) related_tools_menu diag "Diagnostics" ;;
+            \?|help|h|[hH]) run_helper "$DOC_HELPER" "Diagnostics Documentation" "diagnostics" ;;
+            00) export WGOPILOT_DEPTH=0; return 99 ;;
+            "") continue ;;
+            0|[qQ]|[bB]|back|Back) export WGOPILOT_DEPTH=0; return 0 ;;
+            *) ;;
+        esac
+        if [ $? -eq 99 ]; then export WGOPILOT_DEPTH=0; return 99; fi
+    done
+    export WGOPILOT_DEPTH=0
+}
+
+setup_and_uninstall_wizard() {
+    export WGOPILOT_DEPTH=2
+    while true; do
+        clear_screen
+        hr
+        echo "     🧹  SYSTEM SETUP & UNINSTALL 🧹      "
+        hr
+        echo "📍 Cockpit > Settings > System Setup"
+        hd
+        echo "  1) 🔄 Re-run Setup Wizard & Checks"
+        echo "  2) 🧹 Clean Uninstall wgopilot"
+        echo "  0) $(get_menu_exit_label)"
+        echo_cockpit_exit
+        hr
+        printf "Option [0/q back, 1-2, 00, ?]: "
+        if ! read_choice SU_OPT; then export WGOPILOT_DEPTH=1; return 0; fi
+
+        case "$SU_OPT" in
+            1)
+                clear_screen
+                run_helper "$SETUP_SCRIPT" "System Setup Wizard"
+                if [ $? -eq 99 ]; then export WGOPILOT_DEPTH=1; return 99; fi
+                echo ""
+                pause "Press Enter to return..."
+                ;;
+            2)
+                uninstall_tool
+                export WGOPILOT_DEPTH=1
+                return 0
+                ;;
+            \?|help|h|[hH])
+                run_helper "$DOC_HELPER" "Setup & Maintenance Docs" "setup"
+                ;;
+            00)
+                export WGOPILOT_DEPTH=1
+                return 99
+                ;;
+            "") continue ;;
+            0|[qQ]|[bB]|back|Back)
+                export WGOPILOT_DEPTH=1
+                return 0
+                ;;
+            *)
+                ;;
+        esac
+        if [ $? -eq 99 ]; then export WGOPILOT_DEPTH=1; return 99; fi
+    done
+    export WGOPILOT_DEPTH=1
+}
+
+restart_network_stack() {
+    clear_screen
+    hr
+    echo "    🔄  RESTART NETWORK & TUNNEL 🔄       "
+    hr
+    echo "Restart router networking services"
+    echo "(/etc/init.d/network restart) and bounce"
+    echo "the VPN interface."
+    echo ""
+    if is_away_mode_active; then
+        if ! confirm_away_mode_change "Restart Router Network Stack"; then
+            echo "⏩ Network restart cancelled."
+            pause
+            return 0
+        fi
+    fi
+    if confirm_prompt "Restart router network stack?" "n"; then
+        echo "🔄 Restarting router network stack..."
+        /etc/init.d/network restart >/dev/null 2>&1
+        sleep 3
+        echo "⏳ Recovering VPN tunnel interface..."
+        ifdown "$INTERFACE" 2>/dev/null
+        sleep 1
+        ifup "$INTERFACE" 2>/dev/null
+        sleep 2
+        local _pk=$(uci -q get network.${INTERFACE}.public_key)
+        [ -z "$_pk" ] && _pk=$(wg show "$INTERFACE" peers 2>/dev/null | head -n1)
+        local _hs=$(get_handshake_age "$_pk" "$INTERFACE")
+        echo "✓ Network restart complete."
+        if [ -n "$_hs" ] && [ "$_hs" -ge 0 ] && [ "$_hs" -le "$(get_handshake_timeout)" ]; then
+            echo "  Handshake: 🟢 Active (${_hs}s ago)"
+        else
+            echo "  Handshake: ⏳ Pending (${_hs:-none}s)"
+        fi
+    else
+        echo "⏩ Network restart cancelled."
+    fi
+    pause
+}
+maintenance_hangar_menu() {
+    local prev_depth="${WGOPILOT_DEPTH:-0}"
+    export WGOPILOT_DEPTH=$((prev_depth + 1))
+    while true; do
+        load_config
+        clear_screen
+        local disc_m
+        disc_m=$(get_config_value "DISCREET_MODE" "0")
+        hr
+        if [ "$disc_m" = "1" ]; then
+            echo "  🛠️  MAINTENANCE, AUTOPILOT & BACKUP 🛠️  "
+        else
+            echo "  🛠️  MAINTENANCE, AUTOPILOT & BACKUP 🛠️  "
+        fi
+        hr
+        echo "📍 Cockpit > Maintenance & Backup"
+        hd
+        echo_last_msg
+        local ap_st="⚪ Off"
+        is_cron_job_active "autopilot.sh" && ap_st="🟢 On"
+        local sb_st="⚪ Off"
+        if is_provider_automated; then
+            local _sb_ip=$(get_config_value "STANDBY_IP" "" "${PATH_STANDBY_CONF:-/tmp/wgopilot_standby.conf}")
+            [ -n "$_sb_ip" ] && sb_st="⚡ Ready"
+        else
+            local _p_dir="${STANDBY_POOL_DIR:-${CONFIG_DIR}/standby}"
+            local _p_cnt=0
+            [ -d "$_p_dir" ] && _p_cnt=$(find "$_p_dir" -maxdepth 1 -type f -name "*.conf" 2>/dev/null | grep -c '\.conf$')
+            local _sb_f=$(get_config_value "STANDBY_CONF_FILE")
+            if [ "${_p_cnt:-0}" -gt 0 ] || { [ -n "$_sb_f" ] && [ -f "$_sb_f" ]; }; then
+                sb_st="⚡ Ready"
+            fi
+        fi
+        echo " Automation & High Availability:"
+        echo "  1) ✈️  Autopilot Watchdog [${ap_st}]"
+        echo "  2) ⚡ Warm Standby [${sb_st}]"
+        echo "  3) 🛠️  Self-Healing Repair Wizard"
+        echo "  4) ⏰ Scheduled Tasks (Cron)"
+        echo ""
+        echo " Security, Backups & Recovery:"
+        echo "  5) 🧱 Firewall & Kill-Switch Audit"
+        echo "  6) 💾 Config Backup & Restore"
+        echo "  7) ⬆️  Software Updates"
+        echo "  8) 🔄 Restart Network & Tunnel"
+        hr
+        echo_related_hint
+        echo "  0) $(get_menu_exit_label)"
+        echo_cockpit_exit
+        hr
+        if [ "${WGOPILOT_DEPTH:-0}" -ge 2 ]; then
+            printf "Option [0/q back, 1-8, J, 00, ?]: "
+        else
+            printf "Option [0/q back, 1-8, J, ?]: "
+        fi
+        if ! read_choice MH_OPT; then export WGOPILOT_DEPTH="$prev_depth"; return 0; fi
+
+        case "$MH_OPT" in
+            1) run_helper "$AUTOPILOT_HELPER" "Autopilot (Tunnel Watchdog)" --cron ;;
+            2) run_helper "$STANDBY_HELPER" "Standby Failover Manager" ;;
+            3) run_helper "$REPAIR_HELPER" "Maintenance Hangar (Repair)" ;;
+            4) run_helper "$CRON_HELPER" "Scheduled Tasks & Cron Manager" ;;
+            5) run_helper "$FW_HELPER" "Firewall & Kill-Switch Audit" ;;
+            6) run_helper "$BACKUP_HELPER" "Config Backup & Restore Wizard" ;;
+            7) launch_tool software-updates ;;
+            8) restart_network_stack ;;
+            [jJ]) related_tools_menu repair "Maintenance" ;;
+            \?|help|h|[hH]) run_helper "$DOC_HELPER" "Maintenance Documentation" "maintenance" ;;
+            00) export WGOPILOT_DEPTH="$prev_depth"; return 99 ;;
+            "") continue ;;
+            0|[qQ]|[bB]|back|Back) export WGOPILOT_DEPTH="$prev_depth"; return 0 ;;
+            *) ;;
+        esac
+        if [ $? -eq 99 ]; then export WGOPILOT_DEPTH="$prev_depth"; return 99; fi
+    done
+    export WGOPILOT_DEPTH="$prev_depth"
+}
+
+settings_and_maintenance_menu() {
+    export WGOPILOT_DEPTH=1
+    while true; do
+        load_config
+        clear_screen
+        local disc_m
+        disc_m=$(get_config_value "DISCREET_MODE" "0")
+        hr
+        if [ "$disc_m" = "1" ]; then
+            echo "   ⚙️  SYSTEM GATEWAY SETTINGS ⚙️         "
+        else
+            echo "   ⚙️  SETTINGS, ALERTS & STEALTH ⚙️     "
+        fi
+        hr
+        echo "📍 Cockpit > Settings, Alerts & Stealth"
+        hd
+        echo_last_msg
+        local _sm_tok_lbl="Token" _sm_vault_lbl="Private Key & Token Vault"
+        if provider_supports_tokens "${PROVIDER:-nordvpn}"; then
+            case "${PROVIDER:-nordvpn}" in
+                mullvad) _sm_tok_lbl="Account #" ;;
+                pia)     _sm_tok_lbl="Login" ;;
+                *)       _sm_tok_lbl="Token" ;;
+            esac
+            _sm_vault_lbl="Private Key & ${_sm_tok_lbl} Vault"
+        else
+            _sm_vault_lbl="Tunnel Private Key Vault"
+        fi
+        echo " Core Settings & Vault:"
+        echo "  1) ⚙️  Tunnel & Network Preferences"
+        echo "  2) 🔑 ${_sm_vault_lbl}"
+        if is_provider_automated; then
+            echo "  3) 🏷️  Destination Aliases"
+        else
+            printf "  3) \033[90m🔒 Destination Aliases (API Only)\033[0m\n"
+        fi
+        echo ""
+        echo " Alerts, Tuning & System:"
+        echo "  4) 🔔 Push & Email Notifications"
+        echo "  5) ⚡ Port Forwarding Manager"
+        if [ "$disc_m" = "1" ]; then
+            echo "  6) 🛡️  Link Framing & Gateway Guard ▸"
+        else
+            echo "  6) 🕵️  Stealth, Privacy & Travel ▸"
+        fi
+        echo "  7) 🧹 System Setup & Uninstall"
+        echo ""
+        echo " Quick Jumps:"
+        echo "  M) 🛠️  Maintenance   I) 🛩️  Inbound"
+        echo "  U) ⬆️  Updates       J) 🔗 Related tools"
+        hr
+        echo "  0) $(get_menu_exit_label)"
+        hr
+        printf "Option [0/q back, 1-7, M/I/U/J, ?]: "
+        if ! read_choice SM_OPT; then export WGOPILOT_DEPTH=0; return 0; fi
+
+        case "$SM_OPT" in
+            1) run_helper "$SETTINGS_HELPER" "Tunnel & Network Preferences" ;;
+            2) run_helper "$KEY_HELPER" "$_sm_vault_lbl" ;;
+            3)
+                if ! is_provider_automated; then
+                    show_static_mode_advisory "Destination Airport Aliases"
+                    continue
+                fi
+                run_helper "$ALIAS_HELPER" "Destination Alias Manager"
+                ;;
+            4|[nN]) launch_tool notif-engine ;;
+            5|[pP]) launch_tool settings-portforward ;;
+            6|[sS])
+                run_helper "${CENSORSHIP_HELPER:-${HELPERS_DIR}/censorship_shield.sh}" "Stealth & Censorship Shield" --menu
+                ;;
+            7) setup_and_uninstall_wizard ;;
+            [mM]) maintenance_hangar_menu ;;
+            [iI]) launch_tool server-main ;;
+            [uU]) launch_tool software-updates ;;
+            [jJ]) related_tools_menu settings "Settings" ;;
+            \?|help|h|[hH]) run_helper "$DOC_HELPER" "Settings & Maintenance Docs" "settings" ;;
+            00) export WGOPILOT_DEPTH=0; return 99 ;;
+            "") continue ;;
+            0|[qQ]|[bB]|back|Back) export WGOPILOT_DEPTH=0; return 0 ;;
+            *) ;;
+        esac
+        if [ $? -eq 99 ]; then export WGOPILOT_DEPTH=0; return 99; fi
+    done
+    export WGOPILOT_DEPTH=0
+}
+
+
+help_and_info_menu() {
+    export WGOPILOT_DEPTH=1
+    while true; do
+        clear_screen
+        hr
+        echo "    📚  HELP, DOCUMENTATION & NOTES 📚    "
+        hr
+        echo "📍 Cockpit > Help & Documentation"
+        hd
+        echo "  1) 💻 CLI Shortcuts Reference"
+        echo "  2) 📖 Interactive Feature Docs"
+        echo "  3) 📝 Pilot's Logbook & Notes"
+        echo "  4) 🎁 Provider Links & Referrals"
+        echo "  G) 📖 Glossary of VPN & Net Terms"
+        echo "  T) 🔧 Troubleshooting (Symptom->Fix)"
+        echo "  0) $(get_menu_exit_label)"
+        hr
+        printf "Option [0/q back, 1-4, G/T, ?]: "
+        if ! read_choice H_OPT; then export WGOPILOT_DEPTH=0; return 0; fi
+
+        case "$H_OPT" in
+            1) run_helper "$DOC_HELPER" "CLI Shortcuts Reference" "cli" ;;
+            2) run_helper "$DOC_HELPER" "Interactive Menu Documentation" "--browser" ;;
+            3) run_helper "$DOC_HELPER" "Pilot's Logbook & Notes" "--logbook" ;;
+            4) run_helper "$DEALS_HELPER" "Partner Deals & Referral Links" ;;
+            [gG]) run_helper "$DOC_HELPER" "Glossary of VPN & Network Terms" "glossary" ;;
+            [tT]) run_helper "$DOC_HELPER" "Troubleshooting (Symptom -> Fix)" "troubleshooting" ;;
+            \?|help|h|[hH]) run_helper "$DOC_HELPER" "Help Guide" "cli" ;;
+            00) export WGOPILOT_DEPTH=0; return 99 ;;
+            "") continue ;;
+            0|[qQ]|[bB]|back|Back) export WGOPILOT_DEPTH=0; return 0 ;;
+            *) ;;
+        esac
+        if [ $? -eq 99 ]; then export WGOPILOT_DEPTH=0; return 99; fi
+    done
+    export WGOPILOT_DEPTH=0
+}
+
+connect_by_alias() {
+    if ! is_provider_automated; then
+        show_static_mode_advisory "Destination Airport Aliases"
+        return 0
+    fi
+    export WGOPILOT_DEPTH=1
+    local input_alias=""
+    while true; do
+        clear_screen
+        hr
+        echo "     ⚡  QUICK DESTINATION (ALIAS) ⚡     "
+        echo "   ⚡ Real-Time Live Server Discovery ⚡  "
+        hr
+        echo "  Enter 3-letter airport or custom alias"
+        echo "  Examples: clt (Charlotte), mia (Miami)"
+        hr
+        printf "Enter alias [0/q back, ?]: "
+        if ! read_choice input_alias; then export WGOPILOT_DEPTH=0; return 0; fi
+        input_alias=$(echo "$input_alias" | awk '{print $1}' | tr 'A-Z' 'a-z')
+
+        case "$input_alias" in
+            ''|0|00|q|quit)
+                export WGOPILOT_DEPTH=0
+                return 0
+                ;;
+            \?|help|h)
+                run_helper "$DOC_HELPER" "Alias Documentation" "aliases"
+                continue
+                ;;
+        esac
+
+        # Check if alias exists in aliases.txt or airports.txt
+        local is_known=0
+        if [ -f "$ALIAS_FILE" ] && grep -qi "^${input_alias}=" "$ALIAS_FILE" 2>/dev/null; then
+            is_known=1
+        elif [ -f "$AIRPORTS_FILE" ] && grep -qi "=${input_alias}$" "$AIRPORTS_FILE" 2>/dev/null; then
+            is_known=1
+        fi
+
+        if [ "$is_known" -eq 1 ]; then
+            TARGET="$input_alias"
+            run_connection
+            local rc_stat=$?
+            if [ $rc_stat -eq 0 ]; then
+                post_connect_actions "${TARGET:-VPN}"
+            fi
+            export WGOPILOT_DEPTH=0
+            return 0
+        fi
+
+        # Unrecognized alias - Present Modified Option A Menu
+        while true; do
+            clear_screen
+            hr
+            echo "      ⚠️  ALIAS NOT RECOGNIZED ⚠️       "
+            hr
+            echo "  '${input_alias}' not found in aliases."
+            echo ""
+            echo "  1) ✏️  Re-enter alias"
+            echo "  2) 🏷️  Add as new alias"
+            echo "  3) 🌐 Browse Locations (All)"
+            echo "  0) $(get_menu_exit_label)"
+            echo " 00) 🚪 Main Cockpit"
+            hr
+            printf "Option [0/q back, 1-3, 00]: "
+            if ! read_choice UNREC_CHOICE; then export WGOPILOT_DEPTH=0; return 0; fi
+            case "$UNREC_CHOICE" in
+                1)
+                    break
+                    ;;
+                2)
+                    "$ALIAS_HELPER" --add "$input_alias"
+                    if [ -f "$ALIAS_FILE" ] && grep -qi "^${input_alias}=" "$ALIAS_FILE" 2>/dev/null; then
+                        echo ""
+                        if confirm_prompt "Connect to '$input_alias' now?" "y"; then
+                            TARGET="$input_alias"
+                            if run_connection; then
+                                post_connect_actions "${TARGET:-VPN}"
+                            fi
+                            export WGOPILOT_DEPTH=0
+                            return 0
+                        else
+                            export WGOPILOT_DEPTH=0
+                            return 0
+                        fi
+                    fi
+                    break
+                    ;;
+                3)
+                    if pick_location --connect; then
+                        post_connect_actions "${TARGET:-VPN}"
+                    fi
+                    export WGOPILOT_DEPTH=0
+                    return 0
+                    ;;
+                00)
+                    export WGOPILOT_DEPTH=0
+                    return 99
+                    ;;
+                0|[qQ])
+                    export WGOPILOT_DEPTH=0
+                    return 0
+                    ;;
+                *)
+                    ;;
+            esac
+        done
+    done
+    export WGOPILOT_DEPTH=0
+}
+
+preflight_health_check() {
+    [ "${CONF_FILE:-/etc/wgopilot.conf}" != "/etc/wgopilot.conf" ] && return 0
+    printf "✈️  Running pre-flight systems check...\n"
+    local health=$(diagnose_tunnel_health)
+
+    case "$health" in
+        WAN_OFFLINE)
+            clear_screen
+            print_preflight_nominal_banner
+            pause "Press Enter to exit wgopilot Cockpit..."
+            exit 0
+            ;;
+        CONFIG_FOULED)
+            clear_screen
+            hr
+            echo "   ⚠️  FLIGHT WARNING: RUNWAY OBSTRUCTED  "
+            hr
+            echo " Skies (WAN)    : 🟢 Clear (Online)"
+            echo " Runway (Tunnel): 🔴 Closed (No Handshake)"
+            echo " Aircraft (Conf): 🟡 Misconfigured"
+            hd
+            echo " Notice   : Physical WAN is online, but"
+            echo "            VPN tunnel failed to connect."
+            hr
+            echo ""
+            if confirm_prompt "Dispatch to Maintenance Hangar?" "y"; then
+                repair_vpn_wizard
+            else
+                echo "⏩ Proceeding to Cockpit with active"
+                echo "   configuration intact."
+                [ -t 0 ] && sleep 1
+            fi
+            ;;
+    esac
+
+    # Pre-Flight Protection & Conflict Check (cache healthy result for 120s)
+    local _pf_cache="/tmp/wgopilot_preflight.cache"
+    local _pf_now _pf_ts="" _pf_status="" _pf_cached_ok=0
+    _pf_now=$(date '+%s' 2>/dev/null || echo 0)
+    if [ "$health" != "CONFIG_FOULED" ] && [ -r "$_pf_cache" ] && [ ! -L "$_pf_cache" ]; then
+        IFS='|' read -r _pf_ts _pf_status < "$_pf_cache" 2>/dev/null || true
+        case "$_pf_ts" in
+            ''|*[!0-9]*) _pf_ts="" ;;
+        esac
+        if [ -n "$_pf_ts" ] && [ "$_pf_status" = "OK" ] && [ "$_pf_now" -ge "$_pf_ts" ] && [ $((_pf_now - _pf_ts)) -le 120 ]; then
+            _pf_cached_ok=1
+        fi
+    fi
+    local drift_out=""
+    if [ "$_pf_cached_ok" -eq 0 ]; then
+        drift_out=$(audit_system_integrity text 2>/dev/null)
+        if [ -z "$drift_out" ]; then
+            local _pf_tmp="${_pf_cache}.tmp.$$" _pf_u
+            _pf_u=$(umask)
+            umask 077
+            printf '%s|OK\n' "$_pf_now" > "$_pf_tmp" 2>/dev/null && mv -f "$_pf_tmp" "$_pf_cache" 2>/dev/null || rm -f "$_pf_tmp" 2>/dev/null
+            umask "$_pf_u"
+        else
+            rm -f "$_pf_cache" 2>/dev/null
+        fi
+    fi
+    if [ -n "$drift_out" ]; then
+        clear_screen
+        hr
+        echo "   ⚠️  PROTECTION SETTINGS CHANGED        "
+        hr
+        echo " Router settings were changed outside of"
+        echo " WGOPilot™ (or reset by the router) that"
+        echo " affect your VPN or leak protections:"
+        hd
+        local oifs="$IFS"
+        IFS='
+'
+        for dline in $drift_out; do
+            [ -z "$dline" ] && continue
+            local d_sev=$(echo "$dline" | cut -d'|' -f1)
+            local d_title=$(echo "$dline" | cut -d'|' -f3)
+            local d_det=$(echo "$dline" | cut -d'|' -f4)
+            local s_icon="⚠️"
+            [ "$d_sev" = "CRIT" ] && s_icon="🚨"
+            echo " ${s_icon} ${d_title}"
+            wrap_banner_line "$d_det" 36 "    " "    "
+        done
+        IFS="$oifs"
+        hd
+        echo "  1) 🛡️  Restore WGOPilot Protections"
+        echo "  2) ✅ Keep My Router Changes (Sync)"
+        echo "  0) ⏩ Ignore for Now"
+        hr
+        printf "Choice [1=Restore, 2=Keep, 0=Ignore]: "
+        local _d_ch=""
+        if read_choice _d_ch; then
+            case "$_d_ch" in
+                1|"")
+                    repair_system_integrity text
+                    [ -t 0 ] && sleep 1
+                    ;;
+                2)
+                    adopt_system_drift text
+                    [ -t 0 ] && sleep 1
+                    ;;
+                *)
+                    echo "⏩ Proceeding to Cockpit without changes."
+                    [ -t 0 ] && sleep 1
+                    ;;
+            esac
+        fi
+    fi
+    return 0
+}
+
+show_menu() {
+    [ -f "$LOCATION_HELPER" ] && . "$LOCATION_HELPER"
+    [ -f "$SERVER_PICKER_HELPER" ] && . "$SERVER_PICKER_HELPER"
+    export WGOPILOT_CONTEXT="menu"
+    export WGOPILOT_DEPTH=0
+
+    preflight_health_check
+
+    # Non-blocking background update check if cache is missing or older than 6 hours
+    local upd_cache="${UPDATE_STATUS_CACHE:-/tmp/wgopilot_update_status}"
+    local need_upd_check=0
+    if [ ! -f "$upd_cache" ]; then
+        need_upd_check=1
+    else
+        local last_ts=$(grep '^LAST_CHECKED_TS=' "$upd_cache" 2>/dev/null | cut -d= -f2 | tr -dc '0-9')
+        local now_ts=$(date '+%s' 2>/dev/null || echo 0)
+        if [ -z "$last_ts" ] || [ $((now_ts - last_ts)) -gt 21600 ]; then
+            need_upd_check=1
+        fi
+    fi
+    if [ "$need_upd_check" -eq 1 ] && [ -f "${HELPERS_DIR}/update_manager.sh" ]; then
+        (sh "${HELPERS_DIR}/update_manager.sh" --check --quiet </dev/null >/dev/null 2>&1 &)
+    fi
+
+    while true; do
+        export WGOPILOT_DEPTH=0
+        load_config
+        WGOPILOT_VERSION=$(cat "${INSTALL_DIR:-/usr/share/wgopilot}/VERSION" 2>/dev/null | tr -d '\r\n ' || echo "${WGOPILOT_VERSION:-1.0.0}")
+        [ -z "$WGOPILOT_VERSION" ] && WGOPILOT_VERSION="1.0.0"
+        INTERFACE=$(detect_interface)
+        local is_auto=0
+        is_provider_automated && is_auto=1
+
+        local disp_info=$(get_gate_select_display)
+        local picker_mode=$(echo "$disp_info" | cut -d'|' -f1)
+        local picker_tag=$(echo "$disp_info" | cut -d'|' -f2)
+
+        collect_cockpit_tunnel_state
+        local is_connected="$CS_IS_UP"
+        local runway_disp="$CS_RUNWAY_DISP"
+        local ks_disp="$CS_KS_DISP"
+
+        # External IP and Geolocation (0ms from session cache)
+        get_active_geo
+        local ext_ip_disp="${ACT_EXT_IP:-Unavailable}"
+        local loc_disp="${ACT_LOCATION:-Unknown Location}"
+
+        clear_screen
+        TARGET=""
+        print_cli_debug_banner
+        local disc_mode
+        disc_mode=$(get_config_value "DISCREET_MODE" "0")
+        [ "${WGOPILOT_PILOT_UNLOCKED:-0}" = "1" ] && disc_mode="0"
+        hr
+        if [ "$disc_mode" = "1" ]; then
+            printf "   🖥️  SYSTEM GATEWAY   v%-10.10s 🖥️  \n" "${WGOPILOT_VERSION:-1.0.0}"
+        else
+            printf "   ✈️  WGOPILOT COCKPIT v%-10.10s ✈️  \n" "${WGOPILOT_VERSION:-1.0.0}"
+        fi
+        hr
+        if [ "$is_connected" -eq 1 ]; then
+            if [ "$disc_mode" = "1" ]; then
+                echo " Gateway     : Upstream L3 Link"
+                echo " Destination : ${loc_disp}"
+                echo " Gate        : ${CS_FULL_GATE}"
+                echo " WAN Link    : ${runway_disp}"
+                echo " ISP/WAN IP  : ${ext_ip_disp}"
+            else
+                echo " Flying with : $(printf '%s' "$CS_PROV_DISP" | cut -c1-27)"
+                if [ "$CS_PROV_MISMATCH" -eq 1 ]; then
+                    echo " Next Prov   : $(printf '%s' "$CS_CFG_PROV_DISP" | cut -c1-16) (pending)"
+                fi
+                echo " Destination : ${loc_disp}"
+                echo " Gate        : ${CS_FULL_GATE}"
+                echo " Runway (VPN): ${runway_disp}"
+                echo " VPN Exit IP : ${ext_ip_disp}"
+            fi
+        else
+            local _ff_pcfg=$(get_config_value "PROVIDER_CONFIGURED" "0")
+            local _ff_has_cred=0
+            if [ -n "${PROVIDER:-}" ] && type vault_has_secret >/dev/null 2>&1; then
+                { vault_has_secret "$PROVIDER" || vault_has_secret "${PROVIDER}_token"; } && _ff_has_cred=1
+            fi
+            if [ "$_ff_has_cred" -eq 0 ]; then
+                local _ff_cf=$(find "$CONFIG_DIR" /etc/wgopilot/ovpn_config -type f \( -name "*.conf" -o -name "*.ovpn" \) ! -path "*/inbound_server/*" ! -path "*/standby/*" 2>/dev/null | head -n1)
+                [ -n "$_ff_cf" ] && _ff_has_cred=1
+            fi
+            if [ "$_ff_pcfg" != "1" ] && [ "$_ff_has_cred" -eq 0 ]; then
+                echo " ✈️ FIRST-FLIGHT SETUP CHECKLIST:"
+                echo "  • Step 1: Choose Provider & Key (Opt 4)"
+                echo "  • Step 2: Pick Gate & Connect (🔒 Wait)"
+                hd
+            elif [ "$_ff_has_cred" -eq 0 ]; then
+                echo " ✈️ FIRST-FLIGHT SETUP CHECKLIST:"
+                echo "  • Step 1: Add Key (Opt 9->2 or 4->P)"
+                echo "  • Step 2: Pick Gate & Connect (🔒 Wait)"
+                hd
+            fi
+            [ "$disc_mode" != "1" ] && echo " Provider    : $(printf '%s' "$CS_CFG_PROV_DISP" | cut -c1-27)"
+            echo " Destination : Direct WAN (Native)"
+            if [ $is_auto -eq 1 ]; then
+                echo " Gate        : None (Unassigned)"
+            else
+                echo " Gate        : None (Manual .conf)"
+            fi
+            if [ "$disc_mode" = "1" ]; then
+                echo " WAN Link    : ${runway_disp}"
+            else
+                echo " Runway (VPN): ${runway_disp}"
+            fi
+            if [ "$CS_KS_STATUS" = "1" ]; then
+                if [ "$disc_mode" = "1" ]; then
+                    echo " Skies (WAN) : 🔒 Blocked by Link Fail-Safe"
+                    echo " LAN Internet: Blocked by Link Fail-Safe"
+                else
+                    echo " Skies (WAN) : 🔒 Sealed by Cabin Seal"
+                    echo " LAN Internet: Blocked by Cabin Seal"
+                fi
+            else
+                echo " Skies (WAN) : 🟢 Clear (Native WAN)"
+            fi
+            if [ "$CS_KS_STATUS" = "1" ]; then
+                if [ "$disc_mode" = "1" ]; then
+                    echo " ISP/WAN IP  : Blocked (Fail-Safe)"
+                else
+                    echo " ISP/WAN IP  : Sealed (Cabin Seal)"
+                fi
+            elif { [ -n "$CS_HOST" ] || [ "$(get_active_session_var "ACTIVE_LOCATION")" != "Disconnected" ]; } && [ "$(get_config_value "VPN_INTENTIONALLY_DOWN" "0")" != "1" ]; then
+                echo " ISP/WAN IP  : Unavailable (Dropped)"
+            else
+                echo " ISP/WAN IP  : ${ext_ip_disp}"
+            fi
+        fi
+        [ -n "$CS_CONF_LINE" ] && echo " Config File : ${CS_CONF_LINE}"
+        local sb_disp="⚪ Off"
+        if [ $is_auto -eq 0 ]; then
+            local pool_dir="${STANDBY_POOL_DIR:-${CONFIG_DIR}/standby}"
+            local pool_cnt=0
+            if [ -d "$pool_dir" ]; then
+                pool_cnt=$(find "$pool_dir" -maxdepth 1 -type f -name "*.conf" 2>/dev/null | grep -c '\.conf$')
+            fi
+            local sb_p=$(get_config_value "STANDBY_PROFILE")
+            local sb_f=$(get_config_value "STANDBY_CONF_FILE")
+
+            if [ "$pool_cnt" -gt 0 ]; then
+                echo " Standby     : ⚡ Pool (${pool_cnt} files armed)"
+                sb_disp="⚡ Ready (${pool_cnt})"
+            elif [ -n "$sb_p" ] && [ -n "$sb_f" ] && [ -f "$sb_f" ]; then
+                local short_sb="$sb_p"
+                [ ${#short_sb} -gt 11 ] && short_sb="$(echo "$short_sb" | cut -c1-9).."
+                echo " Standby     : ⚡ ${short_sb}.conf (Armed)"
+                sb_disp="⚡ Ready"
+            else
+                echo " Standby     : ⚠️ None (Assign in Opt 3)"
+            fi
+            echo " [PROFILE]   : 📁 Static Config Mode"
+            [ "$disc_mode" != "1" ] && echo " 💡 Tip      : Opt ? -> 4 (Deals/API)"
+        else
+            local sb_ip=$(get_config_value "STANDBY_IP" "" "${PATH_STANDBY_CONF:-/tmp/wgopilot_standby.conf}")
+            local sb_coll=$(get_config_value "STANDBY_COLLISION_OVERRIDE" "0" "${PATH_STANDBY_CONF:-/tmp/wgopilot_standby.conf}")
+            if [ -n "$sb_ip" ]; then
+                if [ "$sb_coll" = "1" ]; then
+                    sb_disp="⚡ Ready (! Alt)"
+                else
+                    sb_disp="⚡ Ready"
+                fi
+            fi
+        fi
+        local srv_disp="⚪ Off"
+        if [ "$(get_config_value "SERVER_ENABLED" "0")" = "1" ] || \
+           [ "$(get_config_value "SERVER_OVPN_ENABLED" "0")" = "1" ] || \
+           [ -d /sys/class/net/tun_ovpnsrv ] || [ -d /sys/class/net/tun_ovpnsrv_tcp ]; then
+            srv_disp="🟢 On"
+        fi
+        if [ "$disc_mode" = "1" ]; then
+            printf " [A] Link Fail-Safe  : %s\n" "${ks_disp}"
+        else
+            printf " [A] Cabin Seal (KS) : %s\n" "${ks_disp}"
+        fi
+        if [ $is_auto -eq 1 ]; then
+            printf " [B] Gate Select     : %s\n" "${picker_mode}"
+            local grp_lbl=$(get_server_group_label)
+            printf " [G] Group Type      : %s\n" "${grp_lbl}"
+        else
+            printf " \033[90m[B] Gate Select     : N/A (API Only)\033[0m\n"
+            printf " \033[90m[G] Group Type      : N/A (API Only)\033[0m\n"
+        fi
+        printf " [W] Warm Standby    : %s\n" "${sb_disp}"
+        printf " [I] Inbound Server  : %s\n" "${srv_disp}"
+
+        local ap_adv=$(get_autopilot_advisory 1800)
+        if [ -n "$ap_adv" ]; then
+            local adv_code=$(echo "$ap_adv" | cut -d'|' -f1)
+            local adv_target=$(echo "$ap_adv" | cut -d'|' -f2 | cut -c1-22)
+            local adv_age=$(echo "$ap_adv" | cut -d'|' -f3)
+            local adv_reason=$(echo "$ap_adv" | cut -d'|' -f4- | cut -c1-30)
+            hd
+            echo " ⚠️  AUTOPILOT ADVISORY (${adv_age}):"
+            case "$adv_code" in
+                POOL_REFRESH)                  echo "    🔄 Pool Refresh: ${adv_target}" ;;
+                STANDBY_SWAP|SWAPPED)          echo "    ⚡ Standby Swap: ${adv_target}" ;;
+                THROTTLE_SWAP)                 echo "    📉 Loss/RTT Swap: ${adv_target}" ;;
+                FAILOVER_GATE|REROUTED)        echo "    🔄 Failover Gate: ${adv_target}" ;;
+                STEALTH_FALLBACK)              echo "    🛡️ Stealth TCP: ${adv_target}" ;;
+                OVPN_RESTARTED)                echo "    🔄 OpenVPN Healed: ${adv_target}" ;;
+                OVPN_FAILOVER)                 echo "    🔄 OpenVPN Swap: ${adv_target}" ;;
+                OVPN_EXHAUSTED)                echo "    🚨 OVPN->WG Swap: ${adv_target}" ;;
+                WAN_OUTAGE)                    echo "    📡 WAN Restored: ${adv_target}" ;;
+                CLOCK_SYNC)                    echo "    🕒 Clock Synced: ${adv_target}" ;;
+                TOD_ROTATION|FLIGHT_SCHEDULE)  echo "    🕒 Scheduled Hop: ${adv_target}" ;;
+                DEVICE_BEDTIME)                echo "    🌙 Bedtime Rule: ${adv_target}" ;;
+                PEER_CONNECTED)                echo "    📱 Peer Online: ${adv_target}" ;;
+                FAILOVER_FAIL|CONF_DUAL_DOWN)  echo "    🔴 Failover Failed: ${adv_target}" ;;
+                CONF_RESTORED|HEALED)          echo "    🟢 Tunnel Healed: ${adv_target}" ;;
+                *)                             echo "    ⚠️ Event: ${adv_target}" ;;
+            esac
+            [ -n "$adv_reason" ] && echo "    Reason: ${adv_reason}"
+        fi
+        if [ -f /tmp/wgopilot_deadman_boot.pid ] || { [ "$(get_config_value "COLD_BOOT_GUARD" "off")" = "deadman_10m" ] && [ ! -f /tmp/wgopilot_boot_confirmed ]; }; then
+            hd
+            echo " ⏳ Boot Dead-Man Guard Active!"
+        fi
+        local upd_avail=""
+        local LATEST_VER=""
+        local upd_rb=""
+        local upd_rec=""
+        if [ -f "${UPDATE_STATUS_CACHE:-/tmp/wgopilot_update_status}" ]; then
+            upd_avail=$(grep '^UPDATE_AVAILABLE=' "${UPDATE_STATUS_CACHE:-/tmp/wgopilot_update_status}" 2>/dev/null | cut -d= -f2 | tr -d '\r ')
+            LATEST_VER=$(grep '^LATEST_VERSION=' "${UPDATE_STATUS_CACHE:-/tmp/wgopilot_update_status}" 2>/dev/null | cut -d= -f2 | tr -d '\r ')
+            upd_rb=$(grep '^ROLLED_BACK=' "${UPDATE_STATUS_CACHE:-/tmp/wgopilot_update_status}" 2>/dev/null | cut -d= -f2 | tr -d '\r ')
+            upd_rec=$(grep '^LAST_UPDATE_RECOMMENDATION=' "${UPDATE_STATUS_CACHE:-/tmp/wgopilot_update_status}" 2>/dev/null | cut -d= -f2- | tr -d '\r')
+        fi
+        if [ "$upd_rb" = "1" ]; then
+            hd
+            echo "⚠️ Update failed: kept v${WGOPILOT_VERSION:-1.0.0} intact"
+            [ -n "$upd_rec" ] && echo "   Fix: $(echo "$upd_rec" | cut -c1-34)"
+            echo "   Press 'F' Auto-Fix or 'U' Retry"
+        elif [ "$upd_avail" = "1" ] && [ -n "$LATEST_VER" ] && [ "$LATEST_VER" != "${WGOPILOT_VERSION:-1.0.0}" ]; then
+            hd
+            echo "⬆️ v${LATEST_VER} ready! Press 'U' to install"
+        fi
+        rm -f /tmp/wgopilot_last_cli_advisory_id 2>/dev/null || true
+        if [ "$disc_mode" != "1" ] && [ "$(get_config_value "ADVISORIES_ENABLED" "1")" != "0" ] && [ -s "${ADVISORIES_CACHE:-/tmp/wgopilot_advisories.json}" ] && [ -f "${HELPERS_DIR}/update_manager.sh" ]; then
+            local _adv_cli=""
+            _adv_cli=$(sh "${HELPERS_DIR}/update_manager.sh" --advisories-cli 2>/dev/null)
+            if [ -n "$_adv_cli" ]; then
+                hd
+                printf '%s\n' "$_adv_cli"
+            fi
+        fi
+        hd
+        {
+        if [ "$disc_mode" = "1" ]; then
+            echo " Quick: @)Alias O)TLS V)Leak C)Chk R)Spd"
+        else
+            echo " Quick: @)Alias O)OVPN V)Leak C)Chk R)Spd"
+        fi
+        } | render_cli_text
+        hr
+        {
+        if [ "$disc_mode" = "1" ]; then
+            echo " 🔗  LINK CONTROL (UPSTREAM)"
+            if [ $is_connected -eq 1 ]; then
+                echo "  1) 🛑 Disconnect Upstream Link"
+            else
+                echo "  1) ⚡ Connect Upstream Link"
+            fi
+            if [ $is_auto -eq 1 ]; then
+                echo "  2) 🌐 Select Upstream Endpoint"
+            else
+                printf "  2) \033[90m🔒 Select Upstream Endpoint (API Only)\033[0m\n"
+            fi
+            echo "  3) 📁 Link Profiles (.conf) ▸"
+            echo "  4) 🚀 Quick Gateway Presets (9) ▸"
+            echo " 🛡️  POLICY & REMOTE ACCESS"
+            echo "  5) 🔀 Traffic Policy Routing ▸"
+            echo "  6) 🖥️  Inbound Gateway Access ▸"
+            echo " 🩺  HEALTH & MAINTENANCE"
+            echo "  7) 🩺 Network Diagnostics & RTT ▸"
+            echo "  8) 🛠️  Maintenance, Autopilot & Backup ▸"
+            echo " ⚙️  SETTINGS, ALERTS & HELP"
+            echo "  9) ⚙️  System Gateway Settings ▸"
+            echo " ?) 📚 Gateway Docs   /) 🔍 Search"
+            echo "  0) 🚪 Exit Gateway Console (or 'q')"
+        else
+            echo " ✈️  FLIGHT CONTROL (DAILY VPN)"
+            if [ $is_connected -eq 1 ]; then
+                echo "  1) 🛑 Disconnect VPN (Close Runway)"
+            else
+                local last_disp=$(get_active_session_var "LAST_HOSTNAME")
+                [ -z "$last_disp" ] && last_disp=$(get_active_session_var "LAST_SERVER_ID")
+                [ -z "$last_disp" ] && last_disp=$(get_active_session_var "LAST_TARGET")
+                [ -z "$last_disp" ] && last_disp="Last Server"
+                last_disp=$(echo "$last_disp" | cut -d'.' -f1 | cut -c1-15)
+                echo "  1) ⚡ Connect VPN (${last_disp})"
+            fi
+            if [ $is_auto -eq 1 ]; then
+                echo "  2) 🌐 Select Destination (${picker_tag})"
+            else
+                printf "  2) \033[90m🔒 Select Destination (API Only)\033[0m\n"
+            fi
+            echo "  3) 📁 Config Files (.conf / .ovpn) ▸"
+            echo "  4) 🚀 Flight Wizards (10 Guided) ▸"
+            echo " 🛡️  ROUTING & REMOTE ACCESS"
+            echo "  5) 🔀 Split-Tunnel (Devices & Apps) ▸"
+            echo "  6) 🛩️  Inbound VPN Server (Hangar) ▸"
+            echo " 🩺  PERFORMANCE, HEALTH & MAINTENANCE"
+            echo "  7) 🩺 Diagnostics, Speed & Leak ▸"
+            echo "  8) 🛠️  Maintenance, Autopilot & Backup ▸"
+            echo " ⚙️  SETTINGS, ALERTS & HELP"
+            echo "  9) ⚙️  Settings, Vault & Alerts ▸"
+            echo " ?) 📚 Docs & Logbook  /) 🔍 Search"
+            echo "  P) 🎁 Providers & Support"
+            echo "  0) 🚪 Exit wgopilot (or 'q')"
+        fi
+        } | render_cli_text
+        hr
+        local prompt_str="Opt[0/q,1-9,@/O/A/B/G/W/I/V/C/R/P,/,?]: "
+        if [ "$disc_mode" = "1" ]; then
+            if [ $is_auto -eq 0 ]; then
+                prompt_str="Opt [0/q,1-9,O/A/W/I/V/C/R,/,?]: "
+                [ -n "$ap_adv" ] && prompt_str="Opt [0/q,1-9,O/A/W/I/V/C/R/D,/,?]: "
+            else
+                prompt_str="Opt[0/q,1-9,@/O/A/B/G/W/I/V/C/R,/,?]: "
+                [ -n "$ap_adv" ] && prompt_str="Opt[0/q,1-9,@/O/A/B/G/W/I/V/C/R/D,/,?]: "
+            fi
+        elif [ $is_auto -eq 0 ]; then
+            prompt_str="Opt [0/q,1-9,O/A/W/I/V/C/R/P,/,?]: "
+            [ -n "$ap_adv" ] && prompt_str="Opt [0/q,1-9,O/A/W/I/V/C/R/P/D,/,?]: "
+        else
+            [ -n "$ap_adv" ] && prompt_str="Opt[0/q,1-9,@/O/A/B/G/W/I/V/C/R/P/D,/,?]: "
+        fi
+        local CHOICE=""
+        while true; do
+            printf "%s" "$prompt_str"
+            if ! read_choice MENU_CHOICE; then exit 0; fi
+            CHOICE="$MENU_CHOICE"
+            if [ "$disc_mode" = "1" ]; then
+                case "$MENU_CHOICE" in
+                    [pP])
+                        echo "❌ 'P' (0-9,@/O/A/B/G/W/I/V/C/R,/,?)"
+                        continue
+                        ;;
+                esac
+            fi
+            case "$MENU_CHOICE" in
+                "") continue ;;
+                /*|search\ *|find\ *|search|find|[fF]|fix|[uU]|update|[lL]|[nN]|[pP]|[dD]|[aA]|[kK]|[wW]|6|[iI]|[vV]|[cC]|[rR]|[jJ]|[bB]|[gG]|1|[xX]|down|disconnect|up|on|connect|2|alias|@|@*|3|[oO]|4|fw|qs|quick|setup|quick-setup|flight-wizards|5|7|8|9|\?|help|h|[hH])
+                    break
+                    ;;
+                0|q|Q|quit|exit) exit 0 ;;
+                *)
+                    local _bad_c
+                    _bad_c=$(printf '%s' "$CHOICE" | tr -cd ' -~' | cut -c1-4)
+                    if [ "$disc_mode" = "1" ]; then
+                        echo "❌ '${_bad_c}' (0-9,@/O/A/B/G/W/I/V/C/R,/,?)"
+                    else
+                        echo "❌ '${_bad_c}' (0-9,@/O/A/B/G/W/I/V/C/R/P,/,?)"
+                    fi
+                    ;;
+            esac
+        done
+
+        case "$MENU_CHOICE" in
+            /*|search\ *|find\ *)
+                local _sq="${MENU_CHOICE#/}"
+                _sq="${_sq#search }"
+                _sq="${_sq#find }"
+                cli_interface_search "$_sq"
+                continue
+                ;;
+            search|find)
+                cli_interface_search ""
+                continue
+                ;;
+            [fF]|fix)
+                if [ "$upd_rb" = "1" ]; then
+                    sh "${HELPERS_DIR}/update_manager.sh" --fix-and-retry
+                    sleep 1
+                    exec "$0"
+                fi
+                echo "✓ No active rollback issue detected."; sleep 1
+                ;;
+            [uU]|update)
+                if [ "$upd_avail" = "1" ] || [ "$upd_rb" = "1" ]; then
+                    sh "${HELPERS_DIR}/update_manager.sh" --apply
+                    sleep 1
+                    exec "$0"
+                fi
+                echo "✓ WGOPilot is already up to date."; sleep 1
+                ;;
+            [lL]|[nN])
+                run_helper "$DOC_HELPER" "Pilot's Logbook & Notes" "--logbook"
+                continue
+                ;;
+            [pP])
+                [ "$disc_mode" = "1" ] && continue
+                run_helper "$DEALS_HELPER" "Providers & Support Links"
+                continue
+                ;;
+            [dD])
+                if [ -s /tmp/wgopilot_last_cli_advisory_id ] && [ -f "${HELPERS_DIR}/update_manager.sh" ]; then
+                    local _adv_id
+                    _adv_id=$(tr -d '\r\n ' < /tmp/wgopilot_last_cli_advisory_id 2>/dev/null)
+                    if [ -n "$_adv_id" ]; then
+                        sh "${HELPERS_DIR}/update_manager.sh" --dismiss-advisory "$_adv_id" >/dev/null 2>&1 || true
+                    fi
+                    rm -f /tmp/wgopilot_last_cli_advisory_id 2>/dev/null || true
+                fi
+                dismiss_autopilot_advisory
+                continue
+                ;;
+            [aA]|[kK])
+                if [ "$disc_mode" = "1" ]; then
+                    if ! confirm_away_mode_change "Toggle Link Fail-Safe"; then
+                        continue
+                    fi
+                else
+                    if ! confirm_away_mode_change "Toggle Cabin Seal (Kill Switch)"; then
+                        continue
+                    fi
+                fi
+                local curr_ks=$(get_killswitch_status)
+                if [ "$curr_ks" = "1" ]; then
+                    if confirm_killswitch_off; then
+                        set_killswitch_state 0
+                    fi
+                else
+                    set_killswitch_state 1
+                fi
+                continue
+                ;;
+            [wW])
+                launch_tool maint-standby
+                continue
+                ;;
+            6|[iI])
+                launch_tool server-main
+                continue
+                ;;
+            [vV])
+                launch_tool leak-test
+                continue
+                ;;
+            [cC])
+                launch_tool diag-analyzer
+                continue
+                ;;
+            [rR])
+                launch_tool speedtest
+                continue
+                ;;
+            [jJ])
+                related_tools_menu cockpit "Cockpit"
+                continue
+                ;;
+            [bB])
+                if [ $is_auto -eq 0 ]; then
+                    show_static_mode_advisory "Gate Select (Clustering)"
+                    continue
+                fi
+                select_gate_select_mode
+                continue
+                ;;
+            [gG])
+                if [ $is_auto -eq 0 ]; then
+                    show_static_mode_advisory "Server Group Selection"
+                    continue
+                fi
+                select_server_group
+                continue
+                ;;
+            1|[xX])
+                if [ $is_connected -eq 1 ]; then
+                    if confirm_disconnect_with_ks; then
+                        disconnect_vpn
+                    else
+                        echo "⏩ Disconnect cancelled."
+                    fi
+                    pause "Press Enter to return to Cockpit..."
+                else
+                    if confirm_away_mode_change "Connect Outbound VPN Tunnel"; then
+                        local _t_proto=$(get_config_value "TUNNEL_PROTOCOL" "wireguard")
+                        local _c_ok=0
+                        case "$_t_proto" in
+                            openvpn*)
+                                if [ -f "${HELPERS_DIR}/openvpn_engine.sh" ]; then
+                                    local _ov_out _ov_rc
+                                    _ov_out=$(sh "${HELPERS_DIR}/openvpn_engine.sh" --up "" "$_t_proto")
+                                    _ov_rc=$?
+                                    cli_print_json_result "$_ov_out" "Tunnel connected via OpenVPN®." "Tunnel connection for OpenVPN® failed."
+                                    [ "$_ov_rc" -eq 0 ] && _c_ok=1
+                                else
+                                    connect_vpn && _c_ok=1
+                                fi
+                                ;;
+                            *)
+                                connect_vpn && _c_ok=1
+                                ;;
+                        esac
+                        if [ "$_c_ok" -eq 1 ]; then
+                            post_connect_actions "${TARGET:-VPN}"
+                        else
+                            pause "Press Enter to return to Cockpit..."
+                        fi
+                    fi
+                fi
+                ;;
+            down|disconnect)
+                if [ $is_connected -eq 1 ]; then
+                    if confirm_disconnect_with_ks; then
+                        disconnect_vpn
+                    else
+                        echo "⏩ Disconnect cancelled."
+                    fi
+                else
+                    echo "⚪ VPN tunnel is already disconnected."
+                fi
+                pause "Press Enter to return to Cockpit..."
+                ;;
+            up|on|connect)
+                if confirm_away_mode_change "Connect Outbound VPN Tunnel"; then
+                    local _t_proto=$(get_config_value "TUNNEL_PROTOCOL" "wireguard")
+                    local _c_ok=0
+                    case "$_t_proto" in
+                        openvpn*)
+                            if [ -f "${HELPERS_DIR}/openvpn_engine.sh" ]; then
+                                local _ov_out _ov_rc
+                                _ov_out=$(sh "${HELPERS_DIR}/openvpn_engine.sh" --up "" "$_t_proto")
+                                _ov_rc=$?
+                                cli_print_json_result "$_ov_out" "Tunnel connected via OpenVPN®." "Tunnel connection for OpenVPN® failed."
+                                [ "$_ov_rc" -eq 0 ] && _c_ok=1
+                            else
+                                connect_vpn && _c_ok=1
+                            fi
+                            ;;
+                        *)
+                            connect_vpn && _c_ok=1
+                            ;;
+                    esac
+                    if [ "$_c_ok" -eq 1 ]; then
+                        post_connect_actions "${TARGET:-VPN}"
+                    else
+                        pause "Press Enter to return to Cockpit..."
+                    fi
+                fi
+                ;;
+            2)
+                if [ $is_auto -eq 0 ]; then
+                    show_static_mode_advisory "Destination Location Picker"
+                    continue
+                fi
+                pick_location --connect
+                local p_ret=$?
+                if [ $p_ret -eq 0 ]; then
+                    post_connect_actions "${TARGET:-VPN}"
+                fi
+                ;;
+            alias|@)
+                if [ $is_auto -eq 0 ]; then
+                    show_static_mode_advisory "Destination Airport Aliases"
+                    continue
+                fi
+                connect_by_alias
+                ;;
+            @*)
+                if [ $is_auto -eq 0 ]; then
+                    show_static_mode_advisory "Destination Airport Aliases"
+                    continue
+                fi
+                local _at_al="${MENU_CHOICE#@}"
+                TARGET="$_at_al"
+                if run_connection; then
+                    post_connect_actions "${TARGET:-VPN}"
+                fi
+                ;;
+            3) run_helper "$CONFIG_HELPER" "Tunnel Config Files (.conf)" ;;
+            [oO]) run_helper "${HELPERS_DIR}/openvpn_engine.sh" --menu ;;
+            4|fw|qs|quick|setup|quick-setup|flight-wizards)
+                run_helper "${QUICK_SETUP_HELPER:-${HELPERS_DIR}/quick_setup.sh}" "Flight Wizards" --menu
+                ;;
+            5) run_helper "$SPLIT_HELPER" "Split-Tunnel & Device Bypass" ;;
+            7) diagnostics_menu ;;
+            8) maintenance_hangar_menu ;;
+            9) settings_and_maintenance_menu ;;
+            \?|help|h|[hH])
+                help_and_info_menu
+                ;;
+            0|q|Q|quit|exit) exit 0 ;;
+            "") continue ;;
+            *)
+                local _bad_c
+                _bad_c=$(printf '%s' "$CHOICE" | tr -cd ' -~' | cut -c1-4)
+                echo "❌ '${_bad_c}' (0-9,@/O/A/B/G/W/I/V/C/R/P,/,?)"
+                ;;
+        esac
+    done
+}
+
+# Print CLI debug warning banner on every non-JSON command when Debug Mode is active
+if [ -n "$1" ] && is_debug_mode_active; then
+    case "$1 $2" in
+        *--json*|*-json*|*\ status|--cron-status*|--firewall-audit*) ;;
+        *) print_cli_debug_banner ;;
+    esac
+fi
+
+
+WGOPILOT_PILOT_UNLOCKED="${WGOPILOT_PILOT_UNLOCKED:-0}"
+if [ "$1" = "--pilot" ]; then
+    WGOPILOT_PILOT_UNLOCKED=1
+    shift
+elif [ "$1" = "--recover-cover" ]; then
+    sh "${CENSORSHIP_HELPER:-${HELPERS_DIR}/censorship_shield.sh}" --recover-cover
+    exit $?
+fi
+
+show_cover_diagnostics_utility() {
+    while :; do
+        clear_screen
+        local up_str load_str ram_str flash_str lan_dev lan_ip wan_ip leases_cnt
+        up_str=$(uptime 2>/dev/null | sed 's/.*up \([^,]*\), .*/\1/' || echo "N/A")
+        load_str=$(uptime 2>/dev/null | awk -F'load average:' '{print $2}' | xargs || echo "0.00, 0.00, 0.00")
+        ram_str=$(free 2>/dev/null | awk '/Mem:/ {printf "%.1fMB / %.1fMB", $4/1024, $2/1024}' || echo "N/A")
+        flash_str=$(df -h /overlay 2>/dev/null | awk 'NR==2 {print $4 " free"}' || df -h / 2>/dev/null | awk 'NR==2 {print $4 " free"}' || echo "N/A")
+        lan_dev=$(detect_lan_dev 2>/dev/null || echo "br-lan")
+        lan_ip=$(detect_lan_ip 2>/dev/null || echo "192.168.1.1")
+        local _c_wdev=$(detect_wan_dev 2>/dev/null)
+        _c_wdev="${_c_wdev:-wan}"
+        wan_ip=$(ip -4 addr show dev "$_c_wdev" 2>/dev/null | awk '/inet / {print $2}' | cut -d/ -f1 | head -n1)
+        [ -z "$wan_ip" ] && command -v ubus >/dev/null 2>&1 && wan_ip=$(ubus call network.interface.wan status 2>/dev/null | jsonfilter -e '@.ipv4-address[0].address' 2>/dev/null)
+        [ -z "$wan_ip" ] && wan_ip="Disconnected"
+        leases_cnt=$(wc -l < /tmp/dhcp.leases 2>/dev/null | tr -dc '0-9')
+        leases_cnt=${leases_cnt:-0}
+
+        hr
+        echo " Router System & LAN Diagnostics"
+        hr
+        echo "  • Uptime        : ${up_str}"
+        echo "  • Load Average  : ${load_str}"
+        echo "  • Memory (RAM)  : ${ram_str}"
+        echo "  • Storage Flash : ${flash_str}"
+        echo "  • LAN (${lan_dev:-br-lan})  : ${lan_ip}"
+        echo "  • WAN Interface : ${wan_ip}"
+        echo "  • Active DHCP   : ${leases_cnt} clients"
+        hr
+        echo "  1) Display Active Network Interfaces"
+        echo "  2) Show DHCP Client Leases"
+        echo "  3) Ping WAN Gateway & Upstream DNS"
+        echo "  4) Display Kernel Routing Table"
+        echo "  q) Exit"
+        hr
+        printf "Select an option [1-4, q]: "
+        read -r choice || break
+        case "$choice" in
+            1)
+                echo ""
+                ip -br addr show 2>/dev/null || ip addr show
+                echo ""
+                pause "Press Enter to return..."
+                ;;
+            2)
+                echo ""
+                echo "Active DHCP Leases:"
+                if [ -s /tmp/dhcp.leases ]; then
+                    awk '{printf "  %s  %s  %s\n", $3, $2, $4}' /tmp/dhcp.leases 2>/dev/null
+                else
+                    echo "  No active leases in /tmp/dhcp.leases"
+                fi
+                echo ""
+                pause "Press Enter to return..."
+                ;;
+            3)
+                echo ""
+                echo "Pinging upstream gateway / DNS..."
+                ping -c 3 -W 2 "${PING_PROBE_TARGET:-1.1.1.1}" 2>/dev/null || ping -c 3 -W 2 "${DNS_GOOGLE%% *}" 2>/dev/null || echo "Network unreachable."
+                echo ""
+                pause "Press Enter to return..."
+                ;;
+            4)
+                echo ""
+                ip route show 2>/dev/null
+                echo ""
+                pause "Press Enter to return..."
+                ;;
+            q|Q|exit)
+                exit 0
+                ;;
+            --pilot)
+                WGOPILOT_PILOT_UNLOCKED=1
+                touch "${PATH_BOOT_CONFIRMED:-/tmp/wgopilot_boot_confirmed}" 2>/dev/null
+                if [ -f "${PATH_DEADMAN_PID:-/tmp/wgopilot_deadman_boot.pid}" ]; then
+                    _bpid=$(< "${PATH_DEADMAN_PID:-/tmp/wgopilot_deadman_boot.pid}" tr -dc '0-9' 2>/dev/null)
+                    [ -n "$_bpid" ] && kill "$_bpid" 2>/dev/null || true
+                    rm -f "${PATH_DEADMAN_PID:-/tmp/wgopilot_deadman_boot.pid}" 2>/dev/null
+                fi
+                rm -f "${PATH_DEADMAN_EXPIRES:-/tmp/wgopilot_deadman_boot.expires}" 2>/dev/null
+                show_menu
+                exit 0
+                ;;
+            --recover-cover)
+                sh "${CENSORSHIP_HELPER:-${HELPERS_DIR}/censorship_shield.sh}" --recover-cover
+                exit $?
+                ;;
+            *)
+                local is_unlock=0
+                if [ -n "$choice" ]; then
+                    local unlock_f="/etc/wgopilot/vault/cover_unlock.dat"
+                    if [ -f "$unlock_f" ]; then
+                        local u_salt u_hash cand_h
+                        u_salt=$(cut -d':' -f1 "$unlock_f" 2>/dev/null)
+                        u_hash=$(cut -d':' -f2 "$unlock_f" 2>/dev/null)
+                        cand_h=$(printf '%s' "${u_salt}:${choice}" | sha256sum 2>/dev/null | awk '{print $1}')
+                        [ -n "$cand_h" ] && [ "$cand_h" = "$u_hash" ] && is_unlock=1
+                    elif [ "$choice" = "#pilot" ]; then
+                        is_unlock=1
+                    fi
+                fi
+                if [ "$is_unlock" = "1" ]; then
+                    WGOPILOT_PILOT_UNLOCKED=1
+                    touch "${PATH_BOOT_CONFIRMED:-/tmp/wgopilot_boot_confirmed}" 2>/dev/null
+                    if [ -f "${PATH_DEADMAN_PID:-/tmp/wgopilot_deadman_boot.pid}" ]; then
+                        _bpid=$(< "${PATH_DEADMAN_PID:-/tmp/wgopilot_deadman_boot.pid}" tr -dc '0-9' 2>/dev/null)
+                        [ -n "$_bpid" ] && kill "$_bpid" 2>/dev/null || true
+                        rm -f "${PATH_DEADMAN_PID:-/tmp/wgopilot_deadman_boot.pid}" 2>/dev/null
+                    fi
+                    rm -f "${PATH_DEADMAN_EXPIRES:-/tmp/wgopilot_deadman_boot.expires}" 2>/dev/null
+                    show_menu
+                    exit 0
+                else
+                    echo "Invalid option."
+                    sleep 1
+                fi
+                ;;
+        esac
+    done
+}
+
+# Command Line Arguments Parser
+case "$1" in
+    -v|--version|version)
+        load_config 2>/dev/null
+        au_mode="Disabled (Manual 1-Click)"
+        case "$(get_config_value "AUTO_UPDATE" "0")" in
+            1|true|on|auto) au_mode="Enabled (Daily 04:15)" ;;
+        esac
+        echo "WGOPilot™ v${WGOPILOT_VERSION:-1.0.0} (Flight Control)"
+        echo "WireGuard® & OpenVPN® on OpenWrt®"
+        echo "Auto-Update: ${au_mode}"
+        if [ -f "${UPDATE_STATUS_CACHE:-/tmp/wgopilot_update_status}" ]; then
+            v_upd=$(grep '^UPDATE_AVAILABLE=' "${UPDATE_STATUS_CACHE:-/tmp/wgopilot_update_status}" 2>/dev/null | cut -d= -f2 | tr -d '\r ')
+            LATEST_VER=$(grep '^LATEST_VERSION=' "${UPDATE_STATUS_CACHE:-/tmp/wgopilot_update_status}" 2>/dev/null | cut -d= -f2 | tr -d '\r ')
+            v_rb=$(grep '^ROLLED_BACK=' "${UPDATE_STATUS_CACHE:-/tmp/wgopilot_update_status}" 2>/dev/null | cut -d= -f2 | tr -d '\r ')
+            v_err=$(grep '^LAST_UPDATE_ERROR=' "${UPDATE_STATUS_CACHE:-/tmp/wgopilot_update_status}" 2>/dev/null | cut -d= -f2- | tr -d '\r')
+            v_rec=$(grep '^LAST_UPDATE_RECOMMENDATION=' "${UPDATE_STATUS_CACHE:-/tmp/wgopilot_update_status}" 2>/dev/null | cut -d= -f2- | tr -d '\r')
+            if [ "$v_rb" = "1" ]; then
+                echo "⚠️ Last update attempt failed — automatically rolled back to v${WGOPILOT_VERSION:-1.0.0}."
+                [ -n "$v_err" ] && echo "   Reason         : ${v_err}"
+                [ -n "$v_rec" ] && echo "   Recommended Fix: ${v_rec}"
+                echo "   Auto-Fix & Retry: wgopilot update --fix"
+                echo "   Manual Retry    : wgopilot update"
+            fi
+            if [ "$v_upd" = "1" ] && [ -n "$LATEST_VER" ] && [ "$LATEST_VER" != "${WGOPILOT_VERSION:-1.0.0}" ]; then
+                echo "⬆️ New version v${LATEST_VER} is available! Run 'wgopilot update' to install."
+            fi
+        fi
+        exit 0
+        ;;
+    validate|--validate)
+        shift
+        v_target="$1"
+        if [ -z "$v_target" ]; then
+            echo "Usage: wgopilot validate <conf_or_ovpn>"
+            exit 1
+        fi
+        load_config 2>/dev/null
+        if validate_vpn_profile_file "$v_target" 0 1; then
+            echo "✓ Profile '$v_target' is valid."
+            if [ -n "$VPN_PREFLIGHT_HOST" ]; then
+                echo "  Host: $VPN_PREFLIGHT_HOST"
+                echo "  Reachable: $VPN_PREFLIGHT_REACHABLE"
+            fi
+            exit 0
+        else
+            echo "❌ Validation failed: ${VPN_PROFILE_ERR:-Invalid profile}"
+            exit 1
+        fi
+        ;;
+    update|--update)
+        sh "${HELPERS_DIR}/update_manager.sh" "${2:---apply}" "$3" "$4"
+        exit $?
+        ;;
+    debug|--debug)
+        case "$2" in
+            start|on|unlock)
+                sh "$DIAG_HELPER" --debug-start "$3" "$4"
+                exit $?
+                ;;
+            stop|off|close)
+                sh "$DIAG_HELPER" --debug-stop
+                exit $?
+                ;;
+            status|--json)
+                sh "$DIAG_HELPER" --debug-status-json
+                exit $?
+                ;;
+            *)
+                run_helper "$DIAG_HELPER" "Support Flight Recorder" "--debug-menu"
+                exit $?
+                ;;
+        esac
+        ;;
+    search|--search|find|--find)
+        shift
+        cli_interface_search "$*"
+        exit $?
+        ;;
+    --notes|--logbook|notes|logbook) run_helper "$DOC_HELPER" "Pilot's Logbook & Notes" "--logbook"; exit $? ;;
+    --doc|--manual|manual) run_helper "$DOC_HELPER" "Interactive Menu Documentation" "--browser"; exit $? ;;
+    doctor|--doctor)
+        shift
+        case "$1" in
+            --fix|fix|--repair|repair)
+                if [ -n "$2" ]; then
+                    sh "$DIAG_HELPER" --apply-fix-json "$2"
+                else
+                    repair_vpn_wizard
+                fi
+                exit $?
+                ;;
+            --json)
+                sh "$DIAG_HELPER" --self-analyze-json
+                exit $?
+                ;;
+            *)
+                sh "$DIAG_HELPER" --self-analyze "$@"
+                exit $?
+                ;;
+        esac
+        ;;
+    self-heal|--self-heal|restore-hooks|--restore-hooks)
+        sh "${HELPERS_DIR}/uci_defaults_restore.sh"
+        exit $?
+        ;;
+    web|--web)
+        if [ "$2" = "--restart" ] || [ "$2" = "restart" ] || [ "$2" = "--fix" ] || [ "$2" = "fix" ]; then
+            [ -f "${HELPERS_DIR}/uci_defaults_restore.sh" ] && sh "${HELPERS_DIR}/uci_defaults_restore.sh" --quiet >/dev/null 2>&1
+            [ -x /etc/init.d/rpcd ] && /etc/init.d/rpcd restart >/dev/null 2>&1
+            [ -x /etc/init.d/uhttpd ] && /etc/init.d/uhttpd restart >/dev/null 2>&1
+            echo "✓ Restored Web UI hooks & restarted"
+            echo "  rpcd and uhttpd services."
+        fi
+        lan_ip=$(detect_lan_ip 2>/dev/null || uci -q get network.lan.ipaddr 2>/dev/null || echo "192.168.1.1")
+        rpcd_st="🔴 Stopped"
+        pidof rpcd >/dev/null 2>&1 && rpcd_st="🟢 Running"
+        uhttpd_st="🔴 Stopped"
+        pidof uhttpd >/dev/null 2>&1 && uhttpd_st="🟢 Running"
+        hr
+        echo "       🌐  WGOPILOT WEB COCKPIT 🌐        "
+        hr
+        echo "  • Cockpit URL :"
+        printf '  http://%s/wgopilot/\n' "$lan_ip" | fold -w 42
+        echo "  • Admin Menu  : Services / WGOPilot ✈️"
+        echo "  • rpcd RPC    : ${rpcd_st}"
+        echo "  • uhttpd Web  : ${uhttpd_st}"
+        hr
+        exit 0
+        ;;
+    ovpn|--ovpn|-ovpn|openvpn|--openvpn)
+        shift
+        sh "${HELPERS_DIR}/openvpn_engine.sh" "$@"
+        exit $?
+        ;;
+    up|connect|on|reconnect)
+        [ -f "${HELPERS_DIR}/censorship_shield.sh" ] && sh "${HELPERS_DIR}/censorship_shield.sh" --restore-net-stanzas >/dev/null 2>&1
+        if echo "$(get_config_value "TUNNEL_PROTOCOL" "wireguard")" | grep -q '^openvpn'; then
+            _ov_out=$(sh "${HELPERS_DIR}/openvpn_engine.sh" --up)
+            _ov_rc=$?
+            _wj=""
+            [ "$2" = "--json" ] && _wj="--json"
+            cli_print_json_result "$_ov_out" "Tunnel connected via OpenVPN®." "Failed to connect OpenVPN®." "$_wj"
+            exit "$_ov_rc"
+        fi
+        connect_vpn
+        exit $?
+        ;;
+    down|disconnect|stop|off)
+        _need_ovpn_down=0
+        case "$(get_config_value "TUNNEL_PROTOCOL" "wireguard")" in
+            openvpn*) _need_ovpn_down=1 ;;
+        esac
+        [ "$(get_config_value "ACTIVE_TUNNEL_PROTO" "")" = "ovpn" ] && _need_ovpn_down=1
+        if is_ovpn_active 2>/dev/null || [ -f /tmp/wgopilot_ovpn.pid ] || [ -f /var/run/wgopilot_ovpn.pid ] || [ -d /sys/class/net/tun_ovpn ]; then
+            _need_ovpn_down=1
+        fi
+        if [ "$_need_ovpn_down" = "1" ]; then
+            sh "${HELPERS_DIR}/openvpn_engine.sh" --down intentional_down >/dev/null 2>&1 || true
+        fi
+        if [ "$2" = "--keep-wan" ] || [ "$2" = "0" ]; then
+            disconnect_vpn 0
+        else
+            disconnect_vpn
+        fi
+        exit $?
+        ;;
+    pause|--pause)
+        if [ "$2" = "off" ] || [ "$2" = "0" ] || [ "$2" = "stop" ] || [ "$2" = "resume" ]; then
+            resume_vpn_tunnel
+            exit $?
+        fi
+        pause_vpn_tunnel "${2:-15}"
+        exit $?
+        ;;
+    resume|--resume)
+        resume_vpn_tunnel
+        exit $?
+        ;;
+    rotate|--rotate|rotate-ip|--rotate-ip)
+        load_config 2>/dev/null
+        _rot_tp=$(get_config_value "TUNNEL_PROTOCOL" "wireguard")
+        case "$_rot_tp" in
+            openvpn*) _rot_ovpn_mode=1 ;;
+            *) _rot_ovpn_mode=0 ;;
+        esac
+        if [ "$_rot_ovpn_mode" -eq 1 ] || is_ovpn_active 2>/dev/null; then
+            _rot_ovpn_prof=$(get_config_value "ACTIVE_OVPN_PROFILE" "$(get_config_value "OVPN_ACTIVE_PROFILE" "")")
+            if [ -f "${HELPERS_DIR}/openvpn_engine.sh" ]; then
+                if is_ovpn_active 2>/dev/null; then
+                    sh "${HELPERS_DIR}/openvpn_engine.sh" --restart "$_rot_ovpn_prof"
+                else
+                    sh "${HELPERS_DIR}/openvpn_engine.sh" --up "$_rot_ovpn_prof" "$_rot_tp"
+                fi
+                exit $?
+            fi
+            echo "❌ OpenVPN engine helper not found."
+            exit 1
+        fi
+        _rot_target="${2:-$(get_active_session_var "ACTIVE_CITY" "")}"
+        [ -z "$_rot_target" ] && _rot_target=$(get_active_session_var "LAST_CITY" "")
+        [ -z "$_rot_target" ] && _rot_target=$(get_active_session_var "ACTIVE_TARGET" "")
+        [ -z "$_rot_target" ] && _rot_target=$(get_config_value "CITY" "")
+        if [ -z "$_rot_target" ]; then
+            echo "❌ No active destination to rotate."
+            echo "   Run: wgopilot rotate <city>"
+            exit 1
+        fi
+        TARGET="$_rot_target"
+        WGOPILOT_ROTATE_IP=1 run_connection
+        exit $?
+        ;;
+    -p|--split|split)
+        shift
+        case "$1" in
+            add)
+                shift
+                sh "$SPLIT_HELPER" --add-device-bypass "$@"
+                exit $?
+                ;;
+            preset)
+                shift
+                sh "$SPLIT_HELPER" --preset "$@"
+                exit $?
+                ;;
+        esac
+        run_helper "$SPLIT_HELPER" "Split-Tunnel & Device Bypass" "$@"
+        exit $?
+        ;;
+    -cf|--config|--configs|configs) run_helper "$CONFIG_HELPER" "Tunnel Config Files (.conf)"; exit $? ;;
+    -im|--import|import) run_helper "$IMPORT_HELPER" "Import Tunnel Config Files"; exit $? ;;
+    -t|--test|--benchmark|benchmark) shift; run_helper "$BENCH_HELPER" "Speed Benchmarker" "$@"; exit $? ;;
+    speed|speedtest|--speedtest) sh "$BENCH_HELPER" --throughput; exit $? ;;
+    ping|--ping|latency) sh "$BENCH_HELPER" --latency; exit $? ;;
+    cache|--cache)
+        case "$2" in
+            rebuild|--rebuild|"") sh "${HELPERS_DIR}/build_cache.sh"; exit $? ;;
+            *) echo "Usage: wgopilot cache rebuild"; exit 1 ;;
+        esac
+        ;;
+    mtu|--mtu)
+        case "$2" in
+            --help|-h|help)
+                echo "Usage: wgopilot mtu [1200-1500|auto|--raw]"
+                exit 0
+                ;;
+            auto|--auto|probe|--probe)
+                sh "${ADVISOR_HELPER:-${HELPERS_DIR}/network_advisor.sh}" --mtu-probe --apply
+                exit $?
+                ;;
+            ""|--raw|--json)
+                sh "${HELPERS_DIR}/settings_api.sh" --get MTU ${2:+"$2"}
+                exit $?
+                ;;
+            *)
+                cli_apply_setting MTU "$2"
+                exit $?
+                ;;
+        esac
+        ;;
+    dns|--dns)
+        case "$2" in
+            --help|-h|help)
+                echo "Usage: wgopilot dns [mode|race|<ip>]"
+                exit 0
+                ;;
+            fastest|--fastest|race|--race)
+                sh "${ADVISOR_HELPER:-${HELPERS_DIR}/network_advisor.sh}" --dns-race --apply
+                exit $?
+                ;;
+            ""|--raw|--json)
+                sh "${HELPERS_DIR}/settings_api.sh" --get DNS ${2:+"$2"}
+                exit $?
+                ;;
+            *)
+                cli_apply_setting DNS "$2"
+                exit $?
+                ;;
+        esac
+        ;;
+    -sp|--speedometer|speedometer) run_helper "$SPEEDO_HELPER" "Speedometer"; exit $? ;;
+    -w|--watchdog|--autopilot|watchdog|autopilot)
+        case "$2" in
+            on|off)
+                out=$(sh "${HELPERS_DIR}/maintenance_api.sh" --autopilot "$2")
+                msg=$(echo "$out" | sed -n 's/.*"message":"\([^"]*\)".*/\1/p')
+                case "$out" in
+                    *'"status":"ok"'*)
+                        echo "✓ ${msg:-Autopilot updated.}"
+                        exit 0
+                        ;;
+                    *)
+                        echo "❌ ${msg:-Failed to update Autopilot.}"
+                        exit 1
+                        ;;
+                esac
+                ;;
+            status)
+                _ap_out=$(sh "${HELPERS_DIR}/maintenance_api.sh" --autopilot-json)
+                _ap_rc=$?
+                if [ "$3" = "--json" ]; then
+                    printf '%s\n' "$_ap_out"
+                else
+                    _ap_en="OFF"
+                    printf '%s' "$_ap_out" | grep -q '"enabled":true' && _ap_en="ON"
+                    _ap_sch=$(printf '%s' "$_ap_out" | sed -n 's/.*"schedule":"\([^"]*\)".*/\1/p')
+                    _ap_ld=$(printf '%s' "$_ap_out" | sed -n 's/.*"load_threshold":\([0-9]*\).*/\1/p')
+                    _ap_ls=$(printf '%s' "$_ap_out" | sed -n 's/.*"max_loss_pct":\([0-9]*\).*/\1/p')
+                    _ap_rt=$(printf '%s' "$_ap_out" | sed -n 's/.*"max_rtt_ms":\([0-9]*\).*/\1/p')
+                    echo "Autopilot : ${_ap_en}${_ap_sch:+ (${_ap_sch})}"
+                    echo "Limits: load ${_ap_ld:-80}% | loss ${_ap_ls:-40}% | rtt ${_ap_rt:-450}ms"
+                fi
+                exit "$_ap_rc"
+                ;;
+        esac
+        run_helper "$AUTOPILOT_HELPER" "Autopilot (Tunnel Watchdog)"
+        exit $?
+        ;;
+    --standby|standby)
+        case "$2" in
+            swap|refresh)
+                out=$(sh "${HELPERS_DIR}/maintenance_api.sh" --standby-"$2")
+                rc=$?
+                echo "$out" | sed -n 's/.*"message":"\([^"]*\)".*/\1/p'
+                exit $rc
+                ;;
+            pin)
+                if [ -z "$3" ]; then
+                    echo "Usage: wgopilot standby pin <target-server-or-city>"
+                    exit 1
+                fi
+                sh "$STANDBY_HELPER" --pin "$3"
+                exit $?
+                ;;
+            unpin|auto)
+                sh "$STANDBY_HELPER" --unpin
+                exit $?
+                ;;
+            status)
+                _sb_out=$(sh "${HELPERS_DIR}/maintenance_api.sh" --standby-json)
+                _sb_rc=$?
+                if [ "$3" = "--json" ]; then
+                    printf '%s\n' "$_sb_out"
+                else
+                    _sb_rdy="Not Armed"
+                    printf '%s' "$_sb_out" | grep -q '"ready":true' && _sb_rdy="Ready"
+                    _sb_pin="Auto"
+                    printf '%s' "$_sb_out" | grep -q '"pinned":true' && _sb_pin="Pinned"
+                    _sb_h=$(printf '%s' "$_sb_out" | sed -n 's/.*"host":"\([^"]*\)".*/\1/p')
+                    _sb_ip=$(printf '%s' "$_sb_out" | sed -n 's/.*"ip":"\([^"]*\)".*/\1/p')
+                    _sb_pf=$(printf '%s' "$_sb_out" | sed -n 's/.*"standby_profile":"\([^"]*\)".*/\1/p')
+                    echo "Standby : ${_sb_rdy} (${_sb_pin})"
+                    [ -n "$_sb_h" ] && echo "Host    : ${_sb_h}"
+                    [ -n "$_sb_ip" ] && echo "Endpoint: ${_sb_ip}"
+                    [ -z "$_sb_h" ] && [ -n "$_sb_pf" ] && echo "Profile : ${_sb_pf}"
+                fi
+                exit "$_sb_rc"
+                ;;
+        esac
+        run_helper "$STANDBY_HELPER" "Warm Standby Manager"
+        exit $?
+        ;;
+    --firewall-audit)
+        case "$2" in
+            patch|rebuild)
+                out=$(sh "${HELPERS_DIR}/maintenance_api.sh" --firewall-"$2")
+                msg=$(echo "$out" | sed -n 's/.*"message":"\([^"]*\)".*/\1/p')
+                case "$out" in
+                    *'"status":"ok"'*)
+                        echo "✓ ${msg:-Firewall updated.}"
+                        exit 0
+                        ;;
+                    *)
+                        echo "❌ ${msg:-Failed to update firewall.}"
+                        exit 1
+                        ;;
+                esac
+                ;;
+            *)
+                _fw_out=$(sh "${HELPERS_DIR}/maintenance_api.sh" --firewall-json)
+                _fw_rc=$?
+                if [ "$2" = "--json" ]; then
+                    printf '%s\n' "$_fw_out"
+                else
+                    _fw_z="MISSING"
+                    printf '%s' "$_fw_out" | grep -q '"vpn_zone":true' && _fw_z="OK"
+                    _fw_l="MISSING"
+                    printf '%s' "$_fw_out" | grep -q '"lan_to_vpn":true' && _fw_l="OK"
+                    _fw_k="OFF"
+                    printf '%s' "$_fw_out" | grep -q '"kill_switch":true' && _fw_k="ON (Strict)"
+                    _fw_st=$(printf '%s' "$_fw_out" | sed -n 's/.*"stale_server_rules":\([0-9]*\).*/\1/p')
+                    echo "VPN Zone   : ${_fw_z}"
+                    echo "LAN -> VPN : ${_fw_l}"
+                    echo "Cabin Seal : ${_fw_k}"
+                    [ "${_fw_st:-0}" -gt 0 ] 2>/dev/null && echo "Stale Rules: ${_fw_st}"
+                fi
+                exit "$_fw_rc"
+                ;;
+        esac
+        exit $?
+        ;;
+    --cron-status)
+        _cr_out=$(sh "${HELPERS_DIR}/maintenance_api.sh" --cron-json)
+        _cr_rc=$?
+        if [ "$2" = "--json" ]; then
+            printf '%s\n' "$_cr_out"
+        else
+            _cr_fs=$(printf '%s' "$_cr_out" | sed -n 's/.*"flight_schedule_mode":"\([^"]*\)".*/\1/p')
+            echo "Flight Schedule: ${_cr_fs:-off}"
+            printf '%s' "$_cr_out" | grep -o '{"schedule":"[^"]*","command":"[^"]*"}' | while IFS= read -r _cj; do
+                _cs=$(printf '%s' "$_cj" | sed -n 's/.*"schedule":"\([^"]*\)".*/\1/p')
+                _cc=$(printf '%s' "$_cj" | sed -n 's/.*"command":"\([^"]*\)".*/\1/p' | awk '{print $1}')
+                echo "  • ${_cs} -> $(basename "$_cc")"
+            done
+        fi
+        exit "$_cr_rc"
+        ;;
+    --leak-test|leak-test|--audit|audit)
+        shift
+        case "$1" in
+            --report|report|--compliance|compliance)
+                sh "$DIAG_HELPER" --compliance-report
+                exit $?
+                ;;
+            --report-json|report-json)
+                sh "$DIAG_HELPER" --compliance-json
+                exit $?
+                ;;
+        esac
+        run_helper "$LEAK_HELPER" "Automated Leak Test" "$@"
+        exit $?
+        ;;
+    --compliance|compliance)
+        if [ "$2" = "--json" ]; then
+            sh "$DIAG_HELPER" --compliance-json
+        else
+            sh "$DIAG_HELPER" --compliance-report
+        fi
+        exit $?
+        ;;
+    --metrics|metrics)
+        if [ "$2" = "--json" ]; then
+            sh "$DIAG_HELPER" --metrics-json
+        else
+            sh "$DIAG_HELPER" --metrics
+        fi
+        exit $?
+        ;;
+    --ddns-sync|ddns-sync)
+        if [ "$2" = "--json" ]; then
+            sh "$AUTOPILOT_HELPER" --ddns-sync-json
+        else
+            sh "$AUTOPILOT_HELPER" --ddns-sync
+        fi
+        exit $?
+        ;;
+    --recover|--recover-state|recover)
+        recover_system_state "${2:---full}"
+        exit $?
+        ;;
+    --deals|--links|deals) run_helper "$DEALS_HELPER" "Partner Deals & Referral Links"; exit $? ;;
+    --led) run_helper "$LED_HELPER" "LED Manager" "$2" "$3"; exit $? ;;
+    --domain|--bypass|bypass)
+        case "$2" in
+            add)
+                [ -z "$3" ] && { echo "Usage: wgopilot bypass add <domain>"; exit 1; }
+                sh "$DOMAIN_HELPER" --add-domain "$3"
+                exit $?
+                ;;
+            del|rm|remove)
+                [ -z "$3" ] && { echo "Usage: wgopilot bypass del <domain>"; exit 1; }
+                sh "$DOMAIN_HELPER" --remove-domain "$3"
+                exit $?
+                ;;
+            list)
+                sh "$DOMAIN_HELPER" --list-domains
+                exit $?
+                ;;
+            inspect)
+                sh "${ADVISOR_HELPER:-${HELPERS_DIR}/network_advisor.sh}" --inspect-device "$3"
+                exit $?
+                ;;
+        esac
+        run_helper "$DOMAIN_HELPER" "Domain Bypass Manager"
+        exit $?
+        ;;
+    vault|--vault)
+        shift
+        case "$1" in
+            status|--json)
+                _v_out=$(sh "${HELPERS_DIR}/maintenance_api.sh" --vault-json)
+                _v_rc=$?
+                if [ "$1" = "--json" ] || [ "$2" = "--json" ]; then
+                    printf '%s\n' "$_v_out"
+                else
+                    echo "Hardware Vault Status:"
+                    printf '%s' "$_v_out" | grep -o '{"id":"[^}]*}' | while IFS= read -r _vp; do
+                        _vid=$(printf '%s' "$_vp" | sed -n 's/.*"id":"\([^"]*\)".*/\1/p')
+                        _vl=$(printf '%s' "$_vp" | sed -n 's/.*"label":"\([^"]*\)".*/\1/p')
+                        [ "$_vid" = "pia" ] && _vl="PIA"
+                        _vk="No Key"
+                        printf '%s' "$_vp" | grep -q '"has_key":true' && _vk="Key Sealed"
+                        echo "  • ${_vl}: ${_vk}"
+                        if printf '%s' "$_vp" | grep -q '"supports_tokens":true'; then
+                            _tl=$(get_provider_token_label "$_vid" "short")
+                            _ts="Not Set"
+                            printf '%s' "$_vp" | grep -q '"has_token":true' && _ts="Sealed"
+                            echo "    ${_tl}: ${_ts}"
+                        fi
+                    done
+                fi
+                exit "$_v_rc"
+                ;;
+            protect|--protect|scrub|--scrub)
+                shift
+                if [ -z "$1" ]; then
+                    echo "Usage: wgopilot vault protect <file.conf>"
+                    exit 1
+                fi
+                vault_scrub_conf_file "$1"
+                exit $?
+                ;;
+            export|--export)
+                shift
+                if [ -z "$1" ]; then
+                    echo "Usage: wgopilot vault export <file.conf>"
+                    exit 1
+                fi
+                vault_export_conf_with_keys "$1"
+                exit $?
+                ;;
+            *)
+                _kv_t="Tunnel Key Manager"
+                load_config 2>/dev/null
+                if provider_supports_tokens "${PROVIDER:-nordvpn}"; then
+                    _kv_t="Key & $(get_provider_token_label "${PROVIDER:-nordvpn}" "short")"
+                fi
+                run_helper "$KEY_HELPER" "$_kv_t" "$@"
+                exit $?
+                ;;
+        esac
+        ;;
+    protect-conf|--protect-conf|scrub-conf|--scrub-conf)
+        shift
+        if [ -z "$1" ]; then
+            echo "Usage: wgopilot protect-conf <file.conf>"
+            exit 1
+        fi
+        vault_scrub_conf_file "$1"
+        exit $?
+        ;;
+    export-conf|--export-conf)
+        shift
+        if [ -z "$1" ]; then
+            echo "Usage: wgopilot export-conf <file.conf>"
+            exit 1
+        fi
+        vault_export_conf_with_keys "$1"
+        exit $?
+        ;;
+    -k|--key|key)
+        shift
+        _kv_t="Tunnel Key Manager"
+        load_config 2>/dev/null
+        provider_supports_tokens "${PROVIDER:-nordvpn}" && _kv_t="Key & $(get_provider_token_label "${PROVIDER:-nordvpn}" "short")"
+        run_helper "$KEY_HELPER" "$_kv_t" "$@"; exit $? ;;
+    -b|--backup|backup) shift; run_helper "$BACKUP_HELPER" "Backup & Restore Wizard" "$@"; exit $? ;;
+    -d|--diag|diagnostics) shift; run_helper "$DIAG_HELPER" "System Diagnostics" "$@"; exit $? ;;
+    -f|--firewall|firewall) run_helper "$FW_HELPER" "Firewall & Kill Switch"; exit $? ;;
+    -l|--logs|logs) run_helper "$DIAG_HELPER" "System Diagnostics"; exit $? ;;
+    -a|--alias|alias)
+        shift
+        case "$1" in
+            list)
+                _al_out=$(sh "${ALIAS_HELPER}" --list-json)
+                _al_rc=$?
+                if [ "$2" = "--json" ]; then
+                    printf '%s\n' "$_al_out"
+                else
+                    _al_rows=$(printf '%s' "$_al_out" | grep -o '{"alias":"[^"]*","city":"[^"]*","country":"[^"]*"}')
+                    if [ -z "$_al_rows" ]; then
+                        echo "No custom aliases saved."
+                    else
+                        printf '%s\n' "$_al_rows" | while IFS= read -r _ar; do
+                            _aa=$(printf '%s' "$_ar" | sed -n 's/.*"alias":"\([^"]*\)".*/\1/p')
+                            _ac=$(printf '%s' "$_ar" | sed -n 's/.*"city":"\([^"]*\)".*/\1/p')
+                            _acc=$(printf '%s' "$_ar" | sed -n 's/.*"country":"\([^"]*\)".*/\1/p')
+                            echo "  • ${_aa} -> ${_ac}${_acc:+ (${_acc})}"
+                        done
+                    fi
+                fi
+                exit "$_al_rc"
+                ;;
+            set|rm|remove)
+                if [ "$1" = "set" ]; then
+                    out=$(sh "${ALIAS_HELPER}" --set "$2" "$3" "$4")
+                else
+                    out=$(sh "${ALIAS_HELPER}" --remove "$2")
+                fi
+                rc=$?
+                echo "$out" | sed -n 's/.*"message":"\([^"]*\)".*/\1/p'
+                exit $rc
+                ;;
+        esac
+        run_helper "$ALIAS_HELPER" "Destination Alias Manager" "$@"
+        exit $?
+        ;;
+    -g|--group|group)
+        if ! is_provider_automated; then
+            show_static_mode_advisory "Server Group Selection"
+            exit 0
+        fi
+        if [ -n "$2" ]; then
+            grp_arg="$2"
+            case "$grp_arg" in
+                double|multihop) grp_arg="double_vpn" ;;
+                tor) grp_arg="onion" ;;
+            esac
+            case "$grp_arg" in
+                standard|p2p|double_vpn|onion|dedicated|static|port_forward|streaming)
+                    p_script=$(get_provider_script "${PROVIDER:-nordvpn}")
+                    supp=$(sh "$p_script" get_supported_groups 2>/dev/null)
+                    if [ -n "$supp" ] && ! echo "$supp" | grep -q "^${grp_arg}|"; then
+                        display_error_banner "Unsupported Server Group" \
+                            "Provider '${PROVIDER:-nordvpn}' does not support group '$grp_arg'." \
+                            "Run 'wgopilot -g' without arguments to view supported groups."
+                        exit 1
+                    fi
+                    set_config_value "SERVER_GROUP" "$grp_arg"
+                    SERVER_GROUP="$grp_arg"
+                    echo "✓ Server Group: $(get_server_group_label "$grp_arg")."
+                    cur_gs=$(get_config_value "GATE_SELECT" "pool")
+                    if [ "$grp_arg" = "dedicated" ] && [ "$cur_gs" != "dedicated" ]; then
+                        set_config_value "GATE_SELECT" "dedicated"
+                        GATE_SELECT="dedicated"
+                        cur_gs="dedicated"
+                        echo "ℹ️ Gate Select -> Dedicated IP."
+                    elif [ "$grp_arg" != "dedicated" ] && [ "$cur_gs" = "dedicated" ]; then
+                        next_gs="server"
+                        if [ "$grp_arg" = "standard" ] && provider_supports_pools "${PROVIDER:-nordvpn}"; then
+                            next_gs="pool"
+                        fi
+                        set_config_value "GATE_SELECT" "$next_gs"
+                        GATE_SELECT="$next_gs"
+                        cur_gs="$next_gs"
+                        echo "ℹ️ Gate Select -> ${next_gs}."
+                    elif [ "$grp_arg" != "standard" ] && [ "$cur_gs" = "pool" ]; then
+                        set_config_value "GATE_SELECT" "server"
+                        GATE_SELECT="server"
+                        cur_gs="server"
+                        echo "ℹ️ Gate Select -> Fastest Server."
+                    fi
+                    if [ "$cur_gs" = "pool" ] || [ "$cur_gs" = "server" ]; then
+                        sync_active_tunnel_to_gate_mode "$cur_gs"
+                    fi
+                    ;;
+                *)
+                    display_error_banner "Invalid Server Group" \
+                        "Group '$2' is not recognized." \
+                        "Valid options: standard, p2p, double_vpn, onion, dedicated, static, port_forward, streaming." \
+                        "Run 'wgopilot -g' without arguments to use interactive picker."
+                    exit 1
+                    ;;
+            esac
+        else
+            select_server_group
+        fi
+        exit 0
+        ;;
+    -o|--settings|settings) run_helper "$SETTINGS_HELPER" "Tunnel & Network Preferences"; exit $? ;;
+    pf|-pf|--pf|--port-forward|port-forward)
+        shift
+        case "$1" in
+            status)   sh "${PORT_FORWARD_HELPER:-${HELPERS_DIR}/port_forward.sh}" --status; exit $? ;;
+            refresh)  sh "${PORT_FORWARD_HELPER:-${HELPERS_DIR}/port_forward.sh}" --refresh; exit $? ;;
+            start|on) sh "${PORT_FORWARD_HELPER:-${HELPERS_DIR}/port_forward.sh}" --start; exit $? ;;
+            stop|off) sh "${PORT_FORWARD_HELPER:-${HELPERS_DIR}/port_forward.sh}" --stop; exit $? ;;
+        esac
+        run_helper "${PORT_FORWARD_HELPER:-${HELPERS_DIR}/port_forward.sh}" "Port Forwarding Manager" "$@"
+        exit $?
+        ;;
+    -srv|--server|server)
+        shift
+        case "$1" in
+            start|on)      sh "${SERVER_HELPER:-${HELPERS_DIR}/server_manager.sh}" --start; exit $? ;;
+            stop|off)      sh "${SERVER_HELPER:-${HELPERS_DIR}/server_manager.sh}" --stop; exit $? ;;
+            add)           shift; sh "${SERVER_HELPER:-${HELPERS_DIR}/server_manager.sh}" --add "$@"; exit $? ;;
+            remove|del|rm) shift; sh "${SERVER_HELPER:-${HELPERS_DIR}/server_manager.sh}" --remove "$@"; exit $? ;;
+            qr)            shift; sh "${SERVER_HELPER:-${HELPERS_DIR}/server_manager.sh}" --qr "$@"; exit $? ;;
+            conf)          shift; sh "${SERVER_HELPER:-${HELPERS_DIR}/server_manager.sh}" --conf "$@"; exit $? ;;
+            list|status)   sh "${SERVER_HELPER:-${HELPERS_DIR}/server_manager.sh}" --list; exit $? ;;
+        esac
+        run_helper "${SERVER_HELPER:-${HELPERS_DIR}/server_manager.sh}" "Inbound VPN Server Manager" "$@"
+        exit $?
+        ;;
+    -c|--cron|cron) run_helper "$CRON_HELPER" "Scheduled Tasks & Cron"; exit $? ;;
+    -qs|--quick-setup|quick-setup|-fw|--flight-wizards|flight-wizards)
+        shift
+        sh "${QUICK_SETUP_HELPER:-${HELPERS_DIR}/quick_setup.sh}" "$@"
+        exit $?
+        ;;
+    --setup|--reinstall|--install) run_helper "$SETUP_SCRIPT" "System Setup Wizard"; exit $? ;;
+    --uninstall) uninstall_tool "$@"; exit $? ;;
+    --repair|repair) repair_vpn_wizard; exit $? ;;
+    --restore-default) restore_default; exit $? ;;
+    --restart-network) restart_network_stack; exit $? ;;
+    -st|--status|status|--status-json)
+        load_config 2>/dev/null
+        disc_mode=$(get_config_value "DISCREET_MODE" "0")
+        if [ "$disc_mode" = "1" ] && [ "$WGOPILOT_PILOT_UNLOCKED" != "1" ]; then
+            show_cover_diagnostics_utility
+            exit 0
+        fi
+        if [ "$1" = "--status-json" ] || [ "$2" = "--json" ]; then
+            if command -v ubus >/dev/null 2>&1; then
+                ubus call wgopilot getStatus 2>/dev/null && exit 0
+            fi
+            sh "$DIAG_HELPER" --metrics-json
+            exit $?
+        fi
+        show_status
+        exit 0
+        ;;
+    --get|get)
+        shift
+        case "$1" in
+            --help|-h|help)
+                echo "Usage: wgopilot get [KEY] [--raw|--json]"
+                echo "       wgopilot get --keys"
+                exit 0
+                ;;
+            --keys)
+                sh "${HELPERS_DIR}/settings_api.sh" --keys
+                ;;
+            --json)
+                if [ -n "$2" ]; then
+                    sh "${HELPERS_DIR}/settings_api.sh" --get "$@"
+                else
+                    sh "${HELPERS_DIR}/settings_api.sh" --get-json
+                fi
+                ;;
+            "")
+                sh "${HELPERS_DIR}/settings_api.sh" --text
+                ;;
+            *)
+                sh "${HELPERS_DIR}/settings_api.sh" --get "$@"
+                ;;
+        esac
+        exit $?
+        ;;
+    --set|set)
+        shift
+        case "$1" in
+            --help|-h|help)
+                echo "Usage: wgopilot set <KEY> <VALUE>"
+                echo "       wgopilot set --keys"
+                echo "Read : wgopilot get [KEY] [--raw|--json]"
+                exit 0
+                ;;
+            --keys|"")
+                sh "${HELPERS_DIR}/settings_api.sh" --keys
+                exit $?
+                ;;
+            --get|get)
+                shift
+                if [ -n "$1" ]; then
+                    sh "${HELPERS_DIR}/settings_api.sh" --get "$@"
+                else
+                    sh "${HELPERS_DIR}/settings_api.sh" --text
+                fi
+                exit $?
+                ;;
+            -*|--*)
+                echo "❌ Unknown option: $1 (see 'wgopilot set --help')" >&2
+                exit 2
+                ;;
+        esac
+        if [ $# -lt 2 ]; then
+            echo "Usage: wgopilot set <KEY> <VALUE>" >&2
+            exit 2
+        fi
+        cli_apply_setting "$1" "$2"
+        exit $?
+        ;;
+    --gate)
+        [ -z "$2" ] && { echo "Usage: wgopilot --gate pool|server|manual|dedicated"; exit 1; }
+        cli_apply_setting GATE_SELECT "$2"
+        exit $?
+        ;;
+    --killswitch|--ks)
+        case "$2" in
+            on|off) cli_apply_setting KILL_SWITCH "$2"; exit $? ;;
+            status|"")
+                if [ "$(get_killswitch_status)" = "1" ]; then
+                    echo "🟢 Cabin Seal (KS): STRICT (Blocked)"
+                else
+                    echo "🔴 Cabin Seal (KS): OFF (Permissive)"
+                fi
+                exit 0
+                ;;
+            *) echo "Usage: wgopilot --killswitch on|off|status"; exit 1 ;;
+        esac
+        ;;
+    --ipv6)
+        [ -z "$2" ] && { echo "Usage: wgopilot --ipv6 block|tunnel|native"; exit 1; }
+        cli_apply_setting IPV6_MODE "$2"
+        exit $?
+        ;;
+    --usage|--bandwidth)
+        if [ "$2" = "--json" ]; then
+            sh "${HELPERS_DIR}/usage_tracker.sh" --json
+            exit $?
+        elif [ "$2" = "--reset" ]; then
+            sh "${HELPERS_DIR}/usage_tracker.sh" --reset >/dev/null
+            _u_rc=$?
+            [ "$_u_rc" -eq 0 ] && echo "✓ Usage counters reset."
+            exit "$_u_rc"
+        else
+            sh "${HELPERS_DIR}/usage_tracker.sh" --text
+            exit $?
+        fi
+        ;;
+    --conflicts|--conflict-scan)
+        if [ "$2" = "--json" ]; then
+            sh "${HELPERS_DIR}/conflict_detector.sh" --json
+        else
+            sh "${HELPERS_DIR}/conflict_detector.sh" --text
+        fi
+        exit $?
+        ;;
+    --check-drift|--audit-drift|drift)
+        if [ "$2" = "--json" ]; then
+            audit_system_integrity --json
+            exit $?
+        else
+            drift_out=$(audit_system_integrity text)
+            if [ -z "$drift_out" ]; then
+                echo "✓ All WGOPilot™ firewall, routing, IPv6"
+                echo "  and split-tunnel rules are in sync."
+            else
+                printf '%s\n' "$drift_out" | fold -s -w 42
+                exit 1
+            fi
+        fi
+        exit 0
+        ;;
+    --repair-drift|repair-drift)
+        if [ "$2" = "--json" ]; then
+            repair_system_integrity --json
+        else
+            repair_system_integrity text
+        fi
+        exit $?
+        ;;
+    --adopt-drift|adopt-drift|--keep-drift)
+        if [ "$2" = "--json" ]; then
+            adopt_system_drift --json
+        else
+            adopt_system_drift text
+        fi
+        exit $?
+        ;;
+    notify|--notify|--notifications)
+        shift
+        case "$1" in
+            send|--send|dispatch)
+                shift
+                sh "${NOTIFY_HELPER:-${HELPERS_DIR}/notification_manager.sh}" --send "$@"
+                exit $?
+                ;;
+            test|--test)
+                sh "${NOTIFY_HELPER:-${HELPERS_DIR}/notification_manager.sh}" --test
+                exit $?
+                ;;
+            on|1)
+                sh "${NOTIFY_HELPER:-${HELPERS_DIR}/notification_manager.sh}" --save NOTIFY_ENABLED 1 >/dev/null
+                _n_rc=$?
+                [ "$_n_rc" -eq 0 ] && echo "✓ Notifications enabled."
+                exit "$_n_rc"
+                ;;
+            off|0)
+                sh "${NOTIFY_HELPER:-${HELPERS_DIR}/notification_manager.sh}" --save NOTIFY_ENABLED 0 >/dev/null
+                _n_rc=$?
+                [ "$_n_rc" -eq 0 ] && echo "✓ Notifications disabled."
+                exit "$_n_rc"
+                ;;
+        esac
+        run_helper "${NOTIFY_HELPER:-${HELPERS_DIR}/notification_manager.sh}" "Notification Preferences" "$@"
+        exit $?
+        ;;
+    --double-hop)
+        [ -z "$2" ] && { echo "Usage: wgopilot --double-hop on|off"; exit 1; }
+        out=$(sh "${HELPERS_DIR}/server_manager.sh" --double-hop "$2")
+        rc=$?
+        msg=$(echo "$out" | sed -n 's/.*"message":"\([^"]*\)".*/\1/p')
+        case "$out" in
+            *'"status":"ok"'*)
+                case "$out" in
+                    *'"double_hop":true'*)  echo "✓ Inbound Double-Hop enabled (remote peers exit via outbound VPN)." ;;
+                    *'"double_hop":false'*) echo "✓ Inbound Double-Hop disabled (standard routing)." ;;
+                    *)                      echo "✓ Inbound Double-Hop ${msg:-updated.}" ;;
+                esac
+                exit 0
+                ;;
+            *)
+                echo "❌ ${msg:-$out}"
+                exit "${rc:-1}"
+                ;;
+        esac
+        ;;
+    --isolate-lan)
+        [ -z "$2" ] && { echo "Usage: wgopilot --isolate-lan on|off [set_port_443]"; exit 1; }
+        _wj=""; _p443="${3:-1}"
+        if [ "$3" = "--json" ]; then _wj="--json"; _p443="1"; elif [ "$4" = "--json" ]; then _wj="--json"; fi
+        _out=$(sh "${SERVER_HELPER:-${HELPERS_DIR}/server_manager.sh}" --isolate-lan "$2" "$_p443")
+        _rc=$?
+        cli_print_json_result "$_out" "Guest LAN Isolation updated." "Guest LAN Isolation failed." "$_wj"
+        exit "$_rc"
+        ;;
+    --test-domain|--check-domain|-td)
+        sh "${HELPERS_DIR}/domain_bypass.sh" --test-domain "$2"
+        exit $?
+        ;;
+    optimize|--optimize|-opt|--workload)
+        shift
+        sh "${HELPERS_DIR}/optimizer.sh" "$@"
+        exit $?
+        ;;
+    --bottleneck|bottleneck)
+        sh "${ADVISOR_HELPER:-${HELPERS_DIR}/network_advisor.sh}" --bottleneck
+        exit $?
+        ;;
+    --mtu-probe|mtu-probe)
+        sh "${ADVISOR_HELPER:-${HELPERS_DIR}/network_advisor.sh}" --mtu-probe
+        exit $?
+        ;;
+    --dns-race|dns-race)
+        sh "${ADVISOR_HELPER:-${HELPERS_DIR}/network_advisor.sh}" --dns-race
+        exit $?
+        ;;
+    --inspect-device|inspect-device)
+        sh "${ADVISOR_HELPER:-${HELPERS_DIR}/network_advisor.sh}" --inspect-device "$2"
+        exit $?
+        ;;
+    --health-card|health-card|card)
+        shift
+        sh "${ADVISOR_HELPER:-${HELPERS_DIR}/network_advisor.sh}" --health-card "$@"
+        exit $?
+        ;;
+    --wol|wol)
+        shift
+        if [ -z "$1" ]; then
+            echo "Usage: wgopilot --wol <mac-address> [ip-address]"
+            exit 1
+        fi
+        sh "${CENSORSHIP_HELPER:-${HELPERS_DIR}/censorship_shield.sh}" --wol "$1" "$2"
+        exit $?
+        ;;
+    --recover-cover)
+        sh "${CENSORSHIP_HELPER:-${HELPERS_DIR}/censorship_shield.sh}" --recover-cover
+        exit $?
+        ;;
+    --stealth|stealth)
+        shift
+        _wj=""
+        [ "$2" = "--json" ] && _wj="--json"
+        case "$1" in
+            on|enable)
+                _out=$(sh "${CENSORSHIP_HELPER:-${HELPERS_DIR}/censorship_shield.sh}" --stealth-preset on)
+                _rc=$?
+                cli_print_json_result "$_out" "Stealth mode enabled." "Failed to enable Stealth mode." "$_wj"
+                exit "$_rc"
+                ;;
+            off|disable)
+                _out=$(sh "${CENSORSHIP_HELPER:-${HELPERS_DIR}/censorship_shield.sh}" --stealth-preset off)
+                _rc=$?
+                cli_print_json_result "$_out" "Stealth mode disabled." "Failed to disable Stealth mode." "$_wj"
+                exit "$_rc"
+                ;;
+            --json)
+                sh "${CENSORSHIP_HELPER:-${HELPERS_DIR}/censorship_shield.sh}" --status-json
+                exit $?
+                ;;
+            status|"")
+                _out=$(sh "${CENSORSHIP_HELPER:-${HELPERS_DIR}/censorship_shield.sh}" --status-json)
+                _rc=$?
+                if [ "$_wj" = "--json" ]; then
+                    printf '%s\n' "$_out"
+                else
+                    printf '%s\n' "$_out" | awk '
+                        function jv(k,   r, s) {
+                            r = "\"" k "\":\"?([^\",}]*)"
+                            if (match($0, r)) {
+                                s = substr($0, RSTART, RLENGTH)
+                                sub("^[^:]*:\"?","",s); sub("\"$","",s)
+                                return s
+                            }
+                            return ""
+                        }
+                        {
+                            print "🛡️  Stealth & Transport Status"
+                            print "  Stealth Mode : " (jv("stealth_mode") == "true" ? "🟢 ON" : "⚪ OFF")
+                            print "  Cover Mode   : " (jv("discreet_mode") == "true" ? "🟢 ON" : "⚪ OFF")
+                            print "  DoH Bootstrap: " (jv("doh_bootstrap") == "true" ? "🟢 ON" : "⚪ OFF")
+                            print "  AmneziaWG    : " (jv("amneziawg_installed") == "true" ? "🟢 Installed" : "⚪ Off")
+                            print "  AWG Preset   : " jv("awg_preset")
+                            print "  Cold-Boot    : " jv("cold_boot_guard")
+                        }'
+                fi
+                exit "$_rc"
+                ;;
+            *)
+                echo "Usage: wgopilot --stealth <on|off|status>"
+                exit 1
+                ;;
+        esac
+        ;;
+    --captive-portal|--captive)
+        shift
+        _wj=""; _a1=""; _a2=""
+        for _arg in "$@"; do
+            if [ "$_arg" = "--json" ]; then _wj="--json"
+            elif [ -z "$_a1" ]; then _a1="$_arg"
+            elif [ -z "$_a2" ]; then _a2="$_arg"
+            fi
+        done
+        _out=$(sh "${CENSORSHIP_HELPER:-${HELPERS_DIR}/censorship_shield.sh}" --captive-portal ${_a1:+"$_a1"} ${_a2:+"$_a2"})
+        _rc=$?
+        if [ "$_wj" = "--json" ]; then
+            printf '%s\n' "$_out"
+        elif printf '%s\n' "$_out" | grep -q '"message":'; then
+            cli_print_json_result "$_out" "Captive Portal Assist updated." "Captive Portal Assist failed."
+        else
+            printf '%s\n' "$_out" | awk '
+                function jv(k,   r, s) {
+                    r = "\"" k "\":\"?([^\",}]*)"
+                    if (match($0, r)) { s = substr($0, RSTART, RLENGTH); sub("^[^:]*:\"?","",s); sub("\"$","",s); return s }
+                    return ""
+                }
+                {
+                    act = jv("active"); rem = jv("remaining_sec"); url = jv("portal_url")
+                    print "🏨 Captive Portal Assist: " (act == "true" ? "🟢 ACTIVE (" rem "s)" : "⚪ OFF")
+                    if (url != "") print "   Portal URL: " substr(url, 1, 28)
+                }'
+        fi
+        exit "$_rc"
+        ;;
+    --wan-uplink|--uplink)
+        shift
+        _wj=""; _a1=""; _a2=""
+        for _arg in "$@"; do
+            if [ "$_arg" = "--json" ]; then _wj="--json"
+            elif [ -z "$_a1" ]; then _a1="$_arg"
+            elif [ -z "$_a2" ]; then _a2="$_arg"
+            fi
+        done
+        _out=$(sh "${CENSORSHIP_HELPER:-${HELPERS_DIR}/censorship_shield.sh}" --wan-uplink ${_a1:+"$_a1"} ${_a2:+"$_a2"})
+        _rc=$?
+        cli_print_json_result "$_out" "WAN uplink updated." "WAN uplink command failed." "$_wj"
+        exit "$_rc"
+        ;;
+    --awg-preset|--awg)
+        shift
+        _wj=""; _a1=""; _a2=""
+        for _arg in "$@"; do
+            if [ "$_arg" = "--json" ]; then _wj="--json"
+            elif [ -z "$_a1" ]; then _a1="$_arg"
+            elif [ -z "$_a2" ]; then _a2="$_arg"
+            fi
+        done
+        _out=$(sh "${CENSORSHIP_HELPER:-${HELPERS_DIR}/censorship_shield.sh}" --awg-preset ${_a1:+"$_a1"} ${_a2:+"$_a2"})
+        _rc=$?
+        cli_print_json_result "$_out" "AmneziaWG preset updated." "AmneziaWG preset failed." "$_wj"
+        exit "$_rc"
+        ;;
+    --cold-boot-guard|--cold-boot|cold-boot-guard)
+        shift
+        _wj=""
+        [ "$2" = "--json" ] && _wj="--json"
+        case "$1" in
+            off|discreet_standby|smart_standby|deadman_10m|confirm|status)
+                _out=$(sh "${CENSORSHIP_HELPER:-${HELPERS_DIR}/censorship_shield.sh}" --cold-boot-guard "$1")
+                _rc=$?
+                if [ "$_wj" = "--json" ]; then
+                    printf '%s\n' "$_out"
+                elif [ "$1" = "status" ]; then
+                    printf '%s\n' "$_out" | awk '
+                        function jv(k,   r, s) {
+                            r = "\"" k "\":\"?([^\",}]*)"
+                            if (match($0, r)) { s = substr($0, RSTART, RLENGTH); sub("^[^:]*:\"?","",s); sub("\"$","",s); return s }
+                            return ""
+                        }
+                        {
+                            m = jv("cold_boot_guard"); da = jv("deadman_active"); dr = jv("deadman_remaining")
+                            print "❄️  Cold-Boot Guard: " (m != "" ? m : "off")
+                            if (da == "true") print "⏳ Dead-Man Timer : " dr "s left"
+                        }'
+                else
+                    cli_print_json_result "$_out" "Cold-Boot Guard updated." "Cold-Boot Guard failed."
+                fi
+                exit "$_rc"
+                ;;
+            *)
+                echo "Usage: wgopilot --cold-boot-guard <off|discreet_standby|smart_standby|deadman_10m|confirm|status>"
+                exit 1
+                ;;
+        esac
+        ;;
+    --clear-browser-cache)
+        sh "${CENSORSHIP_HELPER:-${HELPERS_DIR}/censorship_shield.sh}" --clear-browser-cache
+        exit $?
+        ;;
+    --safety-briefing|--safety-guide)
+        sh "${CENSORSHIP_HELPER:-${HELPERS_DIR}/censorship_shield.sh}" --safety-briefing
+        exit $?
+        ;;
+    --menu|menu) show_menu; exit 0 ;;
+    --usage-help) show_cli_usage; exit 0 ;;
+    --help|-h|help)
+        load_config 2>/dev/null
+        disc_mode=$(get_config_value "DISCREET_MODE" "0")
+        if [ "$disc_mode" = "1" ] && [ "$WGOPILOT_PILOT_UNLOCKED" != "1" ]; then
+            show_cover_diagnostics_utility
+            exit 0
+        fi
+        if [ "$1" = "help" ] && [ -n "$2" ] && [ -f "$DOC_HELPER" ]; then
+            run_helper "$DOC_HELPER" "Help Guide" "$2" "$3"
+            exit $?
+        fi
+        show_cli_usage
+        exit 0
+        ;;
+    -s|--standalone|--servers)
+        if ! is_provider_automated; then
+            show_static_mode_advisory "Destination Server Listing"
+            exit 0
+        fi
+        if [ -z "$2" ]; then
+            display_error_banner "Missing Destination Argument" \
+                "Option -s requires an airport code or alias." \
+                "Example: wgopilot -s clt" \
+                "Example: wgopilot -s mia" \
+                "Browse all available destinations using 'wgopilot' (Option 2)."
+            exit 1
+        fi
+        TARGET="$2"
+        STANDALONE_MODE="--list-servers"
+        ;;
+    "")
+        load_config 2>/dev/null
+        disc_mode=$(get_config_value "DISCREET_MODE" "0")
+        if [ "$disc_mode" = "1" ] && [ "$WGOPILOT_PILOT_UNLOCKED" != "1" ]; then
+            show_cover_diagnostics_utility
+            exit 0
+        fi
+        # First-time run check: Kick off setup if unconfigured
+        if [ ! -f "/etc/wgopilot.conf" ] && [ -z "$(uci -q get network.${INTERFACE:-$(detect_interface)})" ]; then
+            echo "🚀 First-time run: Starting setup..."
+            sleep 1
+            if [ -f "$SETUP_SCRIPT" ]; then
+                "$SETUP_SCRIPT"
+            fi
+        fi
+        show_menu
+        exit 0
+        ;;
+    -*|--*) echo "❌ Unknown option: $1 (see 'wgopilot --help')" >&2; exit 2 ;;
+    *) TARGET="$1" ;;
+esac
+
+if [ -z "$TARGET" ]; then
+    echo "No target selected. Exiting."
+    exit 1
+fi
+
+if ! is_provider_automated; then
+    MATCH_CONF=""
+    t_base=$(basename "$TARGET")
+    for _cand in \
+        "${CONFIG_DIR}/custom/outbound_vpn/${t_base}.conf" \
+        "${CONFIG_DIR}/custom/outbound_vpn/${t_base}" \
+        "${CONFIG_DIR}/custom/${t_base}.conf" \
+        "${CONFIG_DIR}/custom/${t_base}" \
+        "${CONFIG_DIR}/custom/${TARGET}.conf" \
+        "${CONFIG_DIR}/custom/${TARGET}" \
+        "${CONFIG_DIR}/${TARGET}.conf" \
+        "${CONFIG_DIR}/${TARGET}"; do
+        if [ -f "$_cand" ]; then
+            MATCH_CONF="$_cand"
+            break
+        fi
+    done
+    if [ -z "$MATCH_CONF" ]; then
+        MATCH_CONF=$(find "${CONFIG_DIR}/custom" -type f ! -path "*/inbound_server/*" ! -path "*/standby/*" \( -iname "${t_base}.conf" -o -iname "${t_base}" \) 2>/dev/null | head -n1)
+    fi
+    if [ -z "$MATCH_CONF" ]; then
+        MATCH_CONF=$(find "$CONFIG_DIR" -type f ! -path "*/inbound_server/*" ! -path "*/standby/*" \( -iname "${t_base}.conf" -o -iname "${t_base}" \) 2>/dev/null | head -n1)
+    fi
+    if [ -z "$MATCH_CONF" ]; then
+        echo "❌ Profile '${TARGET}' not found" >&2
+        echo "   in ${CONFIG_DIR}/custom/." >&2
+        echo "   Import via 'wgopilot -im' or switch" >&2
+        echo "   provider: wgopilot set PROVIDER <p>" >&2
+        exit 1
+    fi
+fi
+
+run_connection

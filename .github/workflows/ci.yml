@@ -1,0 +1,127 @@
+name: WGOPilot CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+concurrency:
+  group: wgopilot-ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  lint-and-verify:
+    name: POSIX sh, ShellCheck, JS Syntax, LF & 42-Col Help Checks
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v5
+
+      - name: Set up Node.js
+        uses: actions/setup-node@v5
+        with:
+          node-version: "22"
+
+      - name: Verify POSIX /bin/sh syntax (sh -n)
+        run: |
+          set -eu
+          sh -n install.sh
+          sh -n rpcd/wgopilot.sh
+          for f in bin/*; do
+            [ -f "$f" ] || continue
+            echo "Checking sh -n: $f"
+            sh -n "$f"
+          done
+          while IFS= read -r -d '' f; do
+            echo "Checking sh -n: $f"
+            sh -n "$f"
+          done < <(find helpers -type f -name '*.sh' -print0)
+        shell: bash
+
+      - name: Run ShellCheck (POSIX sh, error severity)
+        run: |
+          set -eu
+          shellcheck --version
+          # Use --norc so .shellcheckrc external-sources=true does not recursively
+          # re-parse 10k-line helpers/common.sh inside every script (each file is checked below).
+          SC_OPTS="--norc -s sh -S error -e SC3043,SC1090,SC1091"
+          shellcheck $SC_OPTS install.sh rpcd/wgopilot.sh
+          for f in bin/*; do
+            [ -f "$f" ] || continue
+            echo "ShellCheck: $f"
+            shellcheck $SC_OPTS "$f"
+          done
+          while IFS= read -r -d '' f; do
+            echo "ShellCheck: $f"
+            shellcheck $SC_OPTS "$f"
+          done < <(find helpers -type f -name '*.sh' -print0)
+        shell: bash
+
+      - name: Verify Web Cockpit JavaScript syntax (node --check)
+        run: |
+          set -eu
+          for f in web/js/*.js; do
+            [ -f "$f" ] || continue
+            echo "Checking JS: $f"
+            node --check "$f"
+          done
+        shell: bash
+
+      - name: Verify LF line endings (no CRLF in shell scripts or ucode rpcd)
+        run: |
+          node -e '
+            const fs = require("fs");
+            const path = require("path");
+            function walk(dir) {
+              let out = [];
+              for (const ent of fs.readdirSync(dir, { withFileTypes: true })) {
+                const p = path.join(dir, ent.name);
+                if (ent.isDirectory()) out = out.concat(walk(p));
+                else out.push(p);
+              }
+              return out;
+            }
+            const targets = [
+              "install.sh",
+              "rpcd/wgopilot.sh",
+              "rpcd/ucode/wgopilot",
+              ...fs.readdirSync("bin").map(f => path.join("bin", f)).filter(p => fs.statSync(p).isFile()),
+              ...walk("helpers").filter(p => p.endsWith(".sh"))
+            ];
+            const bad = [];
+            for (const f of targets) {
+              if (fs.readFileSync(f).includes(13)) bad.push(f);
+            }
+            if (bad.length > 0) {
+              console.error("CRLF detected in:\n" + bad.join("\n"));
+              process.exit(1);
+            }
+            console.log("LF check passed across " + targets.length + " files.");
+          '
+
+      - name: Verify 42-column CLI help width (helpers/help/*.txt)
+        run: |
+          node -e '
+            const fs = require("fs");
+            const path = require("path");
+            const dir = path.join("helpers", "help");
+            const files = fs.readdirSync(dir).filter(f => f.endsWith(".txt"));
+            const bad = [];
+            for (const f of files) {
+              const p = path.join(dir, f);
+              const lines = fs.readFileSync(p, "utf8").replace(/\r\n/g, "\n").split("\n");
+              lines.forEach((line, idx) => {
+                const bytes = Buffer.byteLength(line, "utf8");
+                const chars = [...line].length;
+                if (bytes > 42 || chars > 42) {
+                  bad.push(`${p}:${idx + 1} (chars=${chars}, bytes=${bytes}): ${line}`);
+                }
+              });
+            }
+            if (bad.length > 0) {
+              console.error("42-column help width violations:\n" + bad.join("\n"));
+              process.exit(1);
+            }
+            console.log("42-column help check passed across " + files.length + " files.");
+          '

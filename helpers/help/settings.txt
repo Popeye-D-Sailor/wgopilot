@@ -1,0 +1,40 @@
+==========================================
+ HELP: Settings & Preferences (9)
+==========================================
+ OPTIONS (Menu 9: 1-7):
+   * 1) Tunnel & Network Prefs (Below)
+   * 2) Key & Cred Vault (Canary: 4)
+   * 3) Destination Aliases (IATA)
+   * 4) Push & Email Alerts
+   * 5) Port Forwarding (NAT-PMP/PIA)
+   * 6) Stealth, Privacy & Travel
+   * 7) System Setup & Uninstall
+
+ ⚙️  PREFS (9->1: 1-18, P/E/L/J):
+   * [=] Recommended (incl. Workload &
+         Flight Presets: 15s/25s KA,
+         50%/80% Load, 15%/40% Loss,
+         250/450ms RTT)  [*] Custom
+   * 1-3) Provider, Kill Switch & DNS
+   * 4-6) Gate, Group & Autopilot/SB
+   * 7-9) MTU, IPv6 & Keepalive
+   * 10-12) Preset (5, syncs Optimizer),
+            Interface & WAN GW
+   * 13) Advanced Tuning (3 Submenus)
+   * 14-16) Label, Time Fmt & LED
+     (Incl. Blink LED (3s) test; filters
+     out generic unnamed 'led' device)
+   * 17-18) Boot Conn & Clock Sync
+   * P) Unified Pause / Portal Assist
+     modal (1-120m) | E) vi/nano editor
+   * L) Language (20 languages, 3 RTL)
+
+ TIPS:
+   * Autopilot/SB: Opt 8 -> 1 / 8 -> 2
+   * Web Save: Edits wait in cyan until
+     you click OK or Save (Cancel undoes).
+   * Press 'J' for Related tools drawer.
+   * CLI: wgopilot pause 15 | resume
+   * CLI: wgopilot mtu auto|<n>
+   * CLI: wgopilot dns fastest|<ip>
+==========================================

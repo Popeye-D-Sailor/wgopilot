@@ -1,0 +1,78 @@
+name: "Request a New VPN Provider"
+description: "Request native 1-click API automation for an additional VPN provider (Custom .conf/.ovpn is already free for all providers)"
+title: "[Provider]: "
+labels: ["provider-request", "enhancement"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        ### Before You Request: Check the 3-Point Eligibility Guide
+        Please check [`PROVIDERS_ROADMAP.md` (Eligibility Guide)](https://github.com/Popeye-D-Sailor/wgopilot/blob/main/PROVIDERS_ROADMAP.md#which-providers-can-be-automated-eligibility-guide) first. To be automated inside **WGOPilot™**, a provider must offer:
+        1. **Standard WireGuard® or OpenVPN®** (proprietary-app-only VPNs cannot be automated on OpenWrt®)
+        2. **A reachable server list**
+        3. **An API, token, or login flow without browser CAPTCHAs**
+
+        ### Custom `.conf` / `.ovpn` Is Already 100% Free for All VPN Providers
+        **WGOPilot™** already supports **100% of WireGuard® and OpenVPN® providers for FREE** via Custom `.conf` / `.ovpn` file import (`Config Files` / `#/configs`), including AES-256 Hardware Vault key protection, Cabin Seal Kill Switch, Split-Tunneling, Warm Standby failover, and OpenVPN® Stealth TCP `:443`.
+
+        This form requests **native 1-click API automation** (automated city/country pool discovery, server load ranking, and token-based key provisioning). Native integrations are prioritized and funded via our **3-Track Hybrid Model** ([`PROVIDERS_ROADMAP.md`](https://github.com/Popeye-D-Sailor/wgopilot/blob/main/PROVIDERS_ROADMAP.md)):
+        1. **Community Crowdfunding Pool** — users chip in together toward a provider integration milestone
+        2. **Single-Sponsor Priority Fast-Track** — an individual, organization, or vendor sponsors a dedicated priority integration
+        3. **Affiliate Self-Funding** — providers with sustainable partner programs self-fund ongoing maintenance
+
+  - type: input
+    id: provider_name
+    attributes:
+      label: Provider Name
+      description: Official name of the VPN provider you are requesting native API integration for.
+      placeholder: "e.g., IVPN®, Windscribe®, AirVPN®, AzireVPN®"
+    validations:
+      required: true
+
+  - type: input
+    id: website_url
+    attributes:
+      label: Website URL
+      description: Official homepage or API documentation URL of the VPN provider.
+      placeholder: "https://example-vpn.com"
+    validations:
+      required: true
+
+  - type: dropdown
+    id: public_api
+    attributes:
+      label: Does the provider offer a public WireGuard®/OpenVPN® server-list API?
+      description: Native 1-click automation relies on a machine-readable relay/server catalog or token API.
+      options:
+        - "Yes — Public WireGuard® & OpenVPN® server-list API"
+        - "Yes — WireGuard® server-list API only"
+        - "Yes — OpenVPN® server-list API only"
+        - "No — Manual .conf / .ovpn portal download only"
+        - "Unknown — Needs maintainer verification"
+    validations:
+      required: true
+
+  - type: dropdown
+    id: sponsorship_preference
+    attributes:
+      label: Sponsorship Preference
+      description: How would you like to help prioritize this integration? (Custom .conf/.ovpn remains free regardless.)
+      options:
+        - "Community Crowdfunding Pool — chip in $5–$25"
+        - "Single-Sponsor Priority Fast-Track"
+        - "Just upvoting / Community demand"
+        - "VPN Provider Partnership"
+    validations:
+      required: true
+
+  - type: textarea
+    id: details
+    attributes:
+      label: Additional Details
+      description: Share API documentation links, key/token generation workflow notes, port-forwarding/multi-hop capabilities, or sponsorship details.
+      placeholder: |
+        - Public server-list JSON endpoint (if known):
+        - Key / token provisioning notes:
+        - Any OpenWrt® hardware or protocol requirements:
+    validations:
+      required: false

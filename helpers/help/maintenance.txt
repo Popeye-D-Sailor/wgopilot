@@ -1,0 +1,32 @@
+==========================================
+ HELP: Maintenance & Backup (Opt 8)
+==========================================
+ SUMMARY (Option 8):
+   * 1-2) Autopilot & Warm Standby:
+     Self-healing & < 1s failover.
+     Canonical home for Autopilot/SB.
+   * 3) Self-Healing Repair Wizard:
+     6-step triage, flushes & recovery.
+   * 4) Cron Schedules:
+     Autopilot, cache & IATA sync jobs.
+   * 5) Firewall Audit:
+     Cabin Seal, zones & drift repair.
+   * 6) Config Backup & Cross-Restore:
+     Dual-key backup & board_name check.
+     Auto-rebinds keys after restore.
+   * 7) Software Updates (Auto/Manual)
+   * 8) Restart Network & Tunnel
+
+ TIPS:
+   * Web #/maintenance is canonical home
+     for Autopilot & Warm Standby cards.
+   * Hotkeys: [W] Standby  [U] Updates
+     [J] Related tools
+   * Settings & Vault live in Option 9.
+   * Away Mode & Safety Interlocks:
+     Disruptive network bounces or backup
+     restores require Proceed/Cancel.
+   * Create a backup (Option 8 -> 6)
+     before router firmware upgrades.
+   * CLI: wgopilot --repair
+==========================================

@@ -1,0 +1,33 @@
+==========================================
+ HELP: VPN Workload Optimizer
+==========================================
+ SUMMARY:
+   * 5 On-Demand Workload Profiles:
+     Tunes router memory, multi-CPU
+     packet sharing, MTU, keepalive &
+     load caps for your workload:
+     1. 4K Streaming, Media & IPTV
+        (🟢 Regional Pool + 4MB Buffers)
+     2. Low-Latency Gaming & VoIP
+        (15s Keepalive, 50% Load Cap)
+     3. High-Connection P2P & Seeding
+        (32K Connections + Cabin Seal)
+     4. Maximum Privacy & Lockdown
+        (Seal, IPv6 Block & DNS Shield)
+     5. Whole-Home & Work-From-Home
+        (Pool, Seal, 4MB Buf, Multi-CPU)
+
+ TIPS:
+   * Regional Pool connects via a
+     separate pool domain/gateway (not
+     individual city servers), locking
+     the resolved IP + matching key
+     (0 mid-movie shifts) + Stream
+     Guard (1500 KB/s).
+   * Syncs bidirectionally with the 5
+     Cockpit Flight Mode Presets.
+   * Official profile values show [=]
+     (CLI) and [OK]/Rec (Web).
+   * Access: Cockpit Opt 7 -> 13 or J.
+   * CLI: wgopilot optimize <profile>
+==========================================

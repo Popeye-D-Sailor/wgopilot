@@ -1,0 +1,102 @@
+name: Bug Report
+description: Report a bug, UI glitch, or routing/firewall issue in WGOPilot™
+title: "[Bug]: "
+labels: ["bug", "triage"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Thank you for taking the time to report an issue!
+        **Privacy Reminder:** Never paste raw WireGuard® private keys, OpenVPN® credentials, API tokens, or public IP addresses. Use `wgopilot card` or the Web Cockpit's redacted support report instead.
+
+  - type: input
+    id: version
+    attributes:
+      label: WGOPilot™ Version
+      description: Run `wgopilot -v` on your router
+      placeholder: "v1.0.0"
+    validations:
+      required: true
+
+  - type: dropdown
+    id: openwrt_version
+    attributes:
+      label: OpenWrt® Release
+      options:
+        - "25.12+"
+        - "24.10"
+        - "23.05"
+        - "22.03"
+        - "21.02"
+        - "Snapshot / Custom Build"
+    validations:
+      required: true
+
+  - type: input
+    id: hardware
+    attributes:
+      label: Router Hardware & Flash Size
+      description: e.g., Linksys WRT1900ACS (ARM, 128 MB), GL.iNet Flint 2 (ARM64), EdgeRouter X (MIPS, 16 MB), x86_64
+      placeholder: "Model, architecture, and flash size"
+    validations:
+      required: true
+
+  - type: dropdown
+    id: interface
+    attributes:
+      label: Interface Where Issue Occurred
+      options:
+        - "Web Cockpit (Desktop Browser)"
+        - "Web Cockpit (Mobile / Tablet Browser)"
+        - "SSH Interactive Menu / CLI"
+        - "Background Autopilot / Firewall / Routing"
+        - "Installer / Uninstaller"
+    validations:
+      required: true
+
+  - type: dropdown
+    id: protocol
+    attributes:
+      label: VPN Protocol / Mode
+      options:
+        - "Outbound WireGuard® (API Provider)"
+        - "Outbound WireGuard® (Custom .conf)"
+        - "Outbound OpenVPN® (UDP / Stealth TCP :443)"
+        - "Inbound VPN Server (WireGuard® / OpenVPN®)"
+        - "Not Applicable / General"
+    validations:
+      required: true
+
+  - type: textarea
+    id: description
+    attributes:
+      label: What Happened?
+      description: Clear description of the bug and what you expected to happen instead.
+    validations:
+      required: true
+
+  - type: textarea
+    id: steps
+    attributes:
+      label: Steps to Reproduce
+      placeholder: |
+        1. Go to '...'
+        2. Click / run '...'
+        3. Observe error '...'
+    validations:
+      required: true
+
+  - type: textarea
+    id: diagnostics
+    attributes:
+      label: Redacted Diagnostics (`wgopilot card` or `wgopilot doctor`)
+      description: Paste redacted output here. Double-check that no private keys, passwords, or personal IPs are included.
+      render: shell
+
+  - type: checkboxes
+    id: privacy_check
+    attributes:
+      label: Pre-Submission Privacy Check
+      options:
+        - label: I confirm I have redacted all private keys, passwords, tokens, and personal IP addresses.
+          required: true

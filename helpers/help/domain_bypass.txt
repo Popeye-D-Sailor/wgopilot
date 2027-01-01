@@ -1,0 +1,24 @@
+==========================================
+ HELP: Domain & App Split Bypass
+==========================================
+ SUMMARY:
+   * App & Domain-Level Bypass:
+     Routes specific apps & domains
+     (e.g. Tubi, Pluto TV, Chase)
+     directly out your ISP WAN.
+   * Self-Learning App Catalog:
+     Type an app name (e.g. 'tubi',
+     'plutotv', 'peacock') to discover
+     its domains; newly learned apps save
+     to /etc/wgopilot/app_catalog.conf!
+
+ TIPS:
+   * Press 'P' for 1-Click App Presets
+     (add, edit, or reset presets).
+   * Press 'J' for Related tools drawer.
+   * Auto & Manual Flush (Option 9):
+     Clears stale CDN IPs & refreshes DNS.
+   * Access: Cockpit Option 5 -> 3.
+   * CLI: wgopilot bypass add|del|list
+   * CLI: wgopilot split preset <name>
+==========================================

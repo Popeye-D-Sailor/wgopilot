@@ -1,0 +1,49 @@
+==========================================
+ HELP: Autopilot & Warm Standby
+==========================================
+ SUMMARY:
+   * Autopilot Check Schedule:
+     Health check interval (default 5m).
+   * Instant Warm Standby (< 1s):
+     Swaps to pre-staged backup server
+     in under 1 second with 0 downtime.
+   * Loss% & Ping (RTT) Thresholds:
+     Option T sets loss% (40%) and ping
+     (450ms) limits using dual-ASN ICMP
+     probes (8.8.8.8/9.9.9.9) plus a
+     2-strike 5s check before failover.
+   * High Server Load Protection:
+     Option 2 skips busy servers above
+     Max Load % (default: 80%).
+   * Same-City Pool Refresh & DDNS:
+     On Pool loss, tries 1 fresh city IP
+     (~2-3s) before Standby city swap,
+     and refreshes rotated server keys.
+   * Static Config Dual-Down Safety:
+     If active fails, swaps to standby.
+     If both fail: keeps Cabin Seal on,
+     keeps interface up, retries every
+     5m, and sends recovery alerts.
+   * 15m Router Health Monitor:
+     Checks web & DNS services, restarts
+     stopped ones, and alerts if storage
+     or RAM reaches >=90%.
+   * 30m Hotel/TCP 443 Recovery Check:
+     When on Stealth TCP 443 fallback,
+     tests fast UDP every 30m and returns
+     to WireGuard® once UDP is clear.
+   * Single Canonical Home:
+     Web #/maintenance & Menu 8 -> 1.
+   * Last Event & Alerts:
+     Option 4 views incident logs;
+     Option 5 configures Push Alerts.
+
+ TIPS:
+   * Keys: 'T' Loss/Ping (40%/450ms),
+     '2' Load %, 'S' Standby.
+   * Settings 9->1->6 or 8->1 opens
+     the Autopilot menu.
+   * Web: 'Configure Autopilot &
+     Standby' opens the card popup.
+   * CLI: wgopilot autopilot status
+==========================================

@@ -1,0 +1,33 @@
+==========================================
+ HELP: Server Groups (All 7 Types)
+==========================================
+ SUMMARY:
+   * Standard (All Providers):
+     Fastest general endpoints for daily
+     browsing, gaming & low latency.
+   * P2P Optimized (NordVPN®, Proton):
+     High-throughput nodes tuned for
+     torrenting & large file transfers.
+   * Double VPN / MultiHop:
+     Chains two VPN hops (incl. Secure
+     Core) for extra metadata privacy.
+   * Onion Over VPN (NordVPN®, Proton):
+     Enters WireGuard® then routes
+     traffic into the Tor network.
+   * Dedicated IP (NordVPN®):
+     Personal static IP reserved solely
+     for your account (locks Gate Mode).
+   * Static IP (Surfshark®):
+     Shared fixed-IP exit gateways that
+     keep the same IP across reconnects.
+   * Port Forwarding (PIA®):
+     Endpoints supporting inbound NAT-PMP
+     port leases for seeding & hosting.
+
+ TIPS:
+   * Press 'G' from Cockpit anytime to
+     switch groups (or Opt 9->1->5).
+   * CLI: wgopilot -g <group_key>
+     (standard, p2p, double_vpn, onion,
+      dedicated, static, port_forward)
+==========================================

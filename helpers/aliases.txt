@@ -1,0 +1,4 @@
+cabin=denver:US
+home=charlotte:US
+hq=new-york:US
+work=atlanta:US

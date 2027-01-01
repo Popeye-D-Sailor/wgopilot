@@ -1,0 +1,94 @@
+==========================================
+ HELP: Command Line (CLI) Shortcuts
+==========================================
+ OPTIONS (ONE-SHOT CLI):
+   * wgopilot
+     Launch interactive Cockpit
+   * wgopilot -fw | -qs | quick-setup
+     Flight Wizards (10 guided presets)
+   * wgopilot quick-setup apply <1-10>
+     Apply a Flight Wizard via SSH CLI
+   * wgopilot up | down | status
+     Connect, disconnect, or view status
+   * wgopilot pause [m] | resume
+     Pause tunnel onto WAN or resume now
+   * wgopilot rotate [target]
+     Rotate active VPN server / exit IP
+   * wgopilot <code|country>
+     Fly to alias (clt) or country (fr)
+   * wgopilot -s <alias>
+     Pick standalone server in city
+   * wgopilot speedtest | ping
+     Run throughput or latency test
+   * wgopilot doctor [--fix]
+     12-point self-analyzer & auto-doctor
+   * wgopilot --recover [--json]
+     Crash & state recovery self-healer
+   * wgopilot card [--save]
+     Zero-exposure Flight Data Card
+   * wgopilot mtu [auto|<n>|--raw]
+     Probe path MTU, set or read value
+   * wgopilot dns [fastest|<ip>|--raw]
+     DNS speed race, set or read DNS
+   * wgopilot optimize [profile]
+     Apply workload profile (gaming...)
+   * wgopilot bottleneck
+     Benchmark edge CPU & WAN throughput
+   * wgopilot -a [list|set|rm] [--json]
+     Manage aliases (plain or JSON)
+   * wgopilot ovpn [up|down|status]
+     OpenVPN® & TCP 443 stealth engine
+   * wgopilot standby [pin|unpin|swap]
+     Manage < 1s Warm Standby failover
+   * wgopilot autopilot [on|off|status]
+     Control Autopilot daemon
+   * wgopilot bypass add|del|list <dom>
+     Manage domain split-tunnel rules
+   * wgopilot split add <ip>|preset <p>
+     Add device bypass or domain preset
+   * wgopilot server start|stop|add|qr
+     Control inbound server (WireGuard®)
+   * wgopilot server --test-doors
+     Verify 4-Door Inbound Travel Server
+   * wgopilot --stealth <on|off|status>
+     Anti-DPI framing & DoH/MTU preset
+   * wgopilot --double-hop <on|off>
+     Route inbound peers via outbound
+   * wgopilot --isolate-lan <on|off>
+     Guest LAN Isolation + UDP :443
+   * wgopilot pf status|refresh|on|off
+     NAT-PMP & PIA® API port forwarding
+   * wgopilot notify test|on|off
+     Test or toggle push notifications
+   * wgopilot get [K] [--raw|--json]
+     View key (raw/JSON) or set <K> <V>
+   * wgopilot set <K> <V> | --keys
+     Update setting or list 60+ keys
+   * WGOPILOT_NON_INTERACTIVE=1
+     Zero-prompt mode (exits 2 if TTY
+     required or unknown --flag passed)
+   * wgopilot --recover-cover
+     Restore normal UI from Cover Mode
+   * wgopilot vault
+     Hardware Vault key status & audit
+   * wgopilot cache rebuild
+     Rebuild provider server cache
+   * wgopilot drift | repair-drift
+     Audit or auto-heal config drift
+   * wgopilot update [--fix]
+     Check & install software updates
+   * wgopilot web [--restart]
+     Show URL or restart Web Cockpit
+   * wgopilot --leak-test | --conflicts
+     Run security or routing conflict scan
+   * wgopilot metrics
+     Scrape Prometheus® metrics endpoint
+   * wgopilot compliance [--json]
+     10-control audit (--report alias)
+   * wgopilot --uninstall
+     Complete router & tool removal
+
+ TIPS:
+   * Set NO_COLOR=1 or TERM=dumb for
+     clean uncolored text output.
+==========================================

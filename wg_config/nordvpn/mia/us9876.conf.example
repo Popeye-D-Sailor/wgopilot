@@ -1,0 +1,14 @@
+[Interface]
+# Replace with your client 44-character Base64 WireGuard Private Key
+PrivateKey = aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa=
+Address = 10.5.0.2/16
+DNS = 103.86.96.100, 103.86.99.100
+MTU = 1350
+
+[Peer]
+# Server Public Key
+PublicKey = ccccccccccccccccccccccccccccccccccccccccccc=
+Endpoint = us9876.nordvpn.com:51820
+AllowedIPs = 0.0.0.0/0, ::/0
+PersistentKeepalive = 25
+

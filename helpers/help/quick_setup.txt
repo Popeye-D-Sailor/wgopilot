@@ -1,0 +1,38 @@
+==========================================
+ HELP: Flight Wizards Suite
+==========================================
+ OPTIONS (10 GUIDED WIZARDS):
+   * P) 3-Step First-Flight Wizard:
+     Provider, Vault key & Dest. Gate.
+   * R) ↩️ Last Receipt / Rollback:
+     Review Old -> New values & rollback.
+   * 1-9) ⚡ 9 Multi-Setting Wizards:
+     Sets 3-5 related router settings
+     with receipt & selective rollback:
+
+  1. Keep Streaming TVs & Banking Working
+     (Split-Tunnel Bypass)
+  2. Auto-Fix Drops & Slow Servers
+     (Autopilot + < 1s Standby)
+  3. Block Ads, Trackers & Malware
+     (DNS Threat Shield)
+  4. Connect Back Home While Traveling
+     (Inbound VPN Server + QR)
+  5. Get Alerts If Internet or VPN Drops
+     (Opt-In Push & Email)
+  6. Connect Safely: Hotel & Public Wi-Fi
+     (Captive Portal + MAC Privacy)
+  7. Bypass Blocked Hotel & Office Wi-Fi
+     (OpenVPN® Stealth TCP :443)
+  8. Fix Game Console Strict NAT
+     (PS5 / Xbox) (Direct WAN Gaming)
+  9. Save Data on Cellular & Metered
+     Hotspots (Monthly Data-Cap Guard)
+
+ 💻 3-INTERFACE ACCESS:
+   * Web : Flight Wizards flyout submenu
+   * Menu: Cockpit Option 4 (or /wizard)
+   * CLI : wgopilot -fw  (or -qs)
+           wgopilot flight-wizards status
+           wgopilot quick-setup apply 1-9
+==========================================

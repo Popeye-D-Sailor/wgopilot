@@ -1,0 +1,43 @@
+==========================================
+ HELP: OpenVPN® & Stealth TCP 443
+==========================================
+ SUMMARY:
+   * Protocol Selector:
+     Switch between WireGuard® (UDP),
+     OpenVPN® UDP, or Stealth TCP 443.
+   * TCP 443 Stealth Mode:
+     Disguises VPN traffic as HTTPS on
+     port 443 to bypass hotel, airport,
+     and restrictive ISP firewalls.
+   * 30m UDP Failback Probe:
+     Autopilot probes primary UDP
+     (for WireGuard®) every 30m during
+     Stealth TCP 443 fallback & auto-
+     restores once UDP recovers.
+   * Stealth :443 Reboot Persistence:
+     Init service restores active TCP
+     :443 fallback across reboots, or
+     safely falls back to WireGuard®.
+   * Service Credentials:
+     Uses your provider OpenVPN® service
+     username & password (encrypted in
+     the local router vault).
+   * Custom .ovpn Profiles:
+     Import and connect to any .ovpn
+     configuration file.
+
+ TIPS:
+   * Use WireGuard® for maximum speed.
+   * Use OpenVPN® TCP 443 when UDP
+     ports are blocked or throttled.
+   * Menu Actions (1-7 when installed):
+     1)Connect 2)Disconnect 3)Protocol
+     4)TCP 443 Fallback 5)Profiles
+     6)Vault Creds (D delete) 7)Uninstall
+   * Profiles (5): I)Import V)Verify
+     D)Delete, or # to switch & connect.
+   * Hotkeys: T)WG Tab K)Vault
+     W)Autopilot S)Stealth J)Related
+   * Access: Cockpit [O] or Option 3.
+   * CLI: wgopilot ovpn status|up|down
+==========================================

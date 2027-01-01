@@ -1,0 +1,26 @@
+==========================================
+ HELP: Speed Benchmarker & Latency
+==========================================
+ SUMMARY:
+   * Multi-Sample Throughput Test:
+     Downloads calibrated payloads
+     through the tunnel to measure true
+     wire speed in Mbps.
+   * Latency Benchmarker (Ping RTT):
+     Compares round-trip ping across
+     regional gates to find fastest exit.
+   * Next-Step Action Bar:
+     [R] Re-run test   [C] Connect fastest
+     [M] MTU Probe     [O] Optimizer
+
+ TIPS:
+   * Tests router throughput directly
+     without client Wi-Fi interference.
+   * If ping is low (<35ms) but speeds
+     are low, check MTU in Settings
+     (Option 9->1->7) or MTU Probe.
+   * Access: Cockpit Option 7 -> 3 / 4
+   * CLI: wgopilot speedtest
+   * CLI: wgopilot ping
+   * CLI: wgopilot mtu auto
+==========================================

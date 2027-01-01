@@ -1,0 +1,40 @@
+==========================================
+ HELP: Split-Tunneling (Option 5)
+==========================================
+ OPTIONS (Menu 5 -> 1..6):
+   * 1) LAN Devices  2) 1-Click Presets
+   * 3) Custom Doms  4) Test Website
+   * 5) Network/VLAN 6) Domestic Country
+   * 4 LAN Device Policies:
+     1) VPN: Standard encrypted tunnel.
+     2) WAN Bypass: Direct ISP WAN.
+     3) Strict VPN: Drops traffic if
+        VPN disconnects (no leaks).
+     4) Blocked: Drops traffic across
+        both VPN & native ISP WAN.
+   * Per-Device IPv6 MAC Guard:
+     Adds IPv6 MAC drop rules for
+     vpn_only & block devices so dual-
+     stack LAN traffic cannot leak.
+   * B) Bedtime Pause (Curfew):
+     Auto-pauses chosen device IPs daily
+     (e.g. 22:00-06:00) via Autopilot.
+   * 1-Click dnsmasq-full Installer:
+     Detects missing domain-routing
+     support & kernel mismatch errors.
+   * Subnet Migration Drift:
+     Auto-aligns orphaned device rules.
+
+ TIPS:
+   * Devices (1): 1-6, R)Remove,
+     B)Bedtime, D)Domains, I)Inspect.
+   * Presets (2): A)Add/Edit D)Del
+     R)Reset defaults (or P inside 3).
+   * Domains (3): 1-5/B Presets, 6)Test,
+     7)Add, 8)List/Remove, 9)Flush,
+     10)Clear, V)Devices, R)DNS Race.
+   * Press 'J' Related, '00' Cockpit.
+   * CLI: wgopilot split add <ip> [pol]
+   * CLI: wgopilot split preset <name>
+   * CLI: wgopilot bypass add|del|list
+==========================================

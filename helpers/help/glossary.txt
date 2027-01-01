@@ -1,0 +1,87 @@
+==========================================
+ HELP: A-Z Glossary of VPN & Net Terms
+==========================================
+ AllowedIPs:
+   Subnets routed via VPN (0.0.0.0/0 =
+   all traffic; 10.10.10.2/32 = 1 peer).
+ AmneziaWG:
+   Anti-DPI framing (Jc/S1/S2/H1-H4) that
+   hides WireGuard® packet signatures.
+ Autopilot:
+   Self-healing daemon checking peer
+   handshakes, loss & RTT; auto-swaps.
+ Cabin Seal (Kill Switch):
+   Firewall lock blocking WAN leaks if
+   your VPN tunnel drops or disconnects.
+ Captive Portal:
+   Hotel/airport browser login wall; use
+   5-min Portal Assist (J) to sign in.
+ CGNAT:
+   Shared ISP IPv4 (100.64.0.0/10) with
+   no inbound ports; use Mesh (6 -> 13).
+ CIDR (/24, /32):
+   Subnet mask size (/24 = 256 LAN IPs;
+   /32 = single host IP address).
+ Curve25519:
+   Fast elliptic-curve cryptography used
+   by WireGuard® to exchange keys safely.
+ DDNS:
+   7-provider dual-stack Dynamic DNS
+   tracking changing WAN IPv4/IPv6.
+ DNS Leak:
+   DNS queries escaping to your ISP
+   instead of your chosen VPN resolver.
+ DoH (DNS-over-HTTPS):
+   Encrypted DNS over TCP :443 to bypass
+   ISP UDP :53 poisoning or blocking.
+ Double-Hop:
+   Routes inbound server peers back out
+   through your active outbound VPN.
+ Double-NAT:
+   Router behind an ISP modem router;
+   forward UDP 51821 on modem for server.
+ Gate Select (Pool / Server):
+   Pool uses provider pool domain
+   gateway (no direct node picking);
+   Server picks a separate standalone
+   city server.
+ Hardware Vault:
+   AES-256-CBC secret store bound to
+   router MAC+CPU+salt (/etc/wgopilot).
+ IATA Airport Code:
+   3-letter city code (clt, atl, lhr)
+   for fast VPN destination boarding.
+ Keepalive:
+   25s heartbeat packet keeping NAT
+   mappings open through idle firewalls.
+ MSS Clamping:
+   Shrinks TCP segment size to fit VPN
+   MTU so pages never stall or freeze.
+ MTU (1420 / 1320):
+   Max packet size (1350 default, 1320
+   for AmneziaWG/cellular, 1420 standard).
+ nftables / fw4:
+   Modern Linux firewall on OpenWrt®
+   22.03+; replaces fw3/iptables + ipset.
+ Remote Guard (Away Mode):
+   Autopilot + confirmation guard against
+   remote lockout; includes Mesh backup.
+ Split-Tunnel (Table 100):
+   Routes chosen LAN devices or domains
+   straight out ISP WAN via Table 100.
+ Stealth TCP :443 (OpenVPN®):
+   Wraps VPN in HTTPS TCP :443 to pass
+   strict hotel/airport UDP firewalls.
+ UPnP / NAT-PMP:
+   Auto-requests inbound port forwards
+   from an upstream ISP gateway/modem.
+ Warm Standby:
+   Pre-staged backup peer in RAM for
+   sub-second (< 1s) tunnel failover.
+ WoL (Wake-on-LAN):
+   Magic packet waking a sleeping LAN PC
+   from Inbound Server Hangar (6 -> W).
+------------------------------------------
+OpenWrt® (SPI, Inc.) & LuCI (Apache)
+WireGuard® (Donenfeld) | OpenVPN® (Inc.)
+==========================================

@@ -1,0 +1,38 @@
+name: Feature Request
+description: Suggest an improvement or new capability for WGOPilot™
+title: "[Feature]: "
+labels: ["enhancement"]
+body:
+  - type: textarea
+    id: problem
+    attributes:
+      label: What problem does this solve?
+      description: Describe the workflow gap or router/VPN use case you are trying to solve.
+    validations:
+      required: true
+
+  - type: textarea
+    id: solution
+    attributes:
+      label: Proposed Solution
+      description: How should this work in the Web Cockpit and/or 42-column SSH CLI?
+    validations:
+      required: true
+
+  - type: dropdown
+    id: audience
+    attributes:
+      label: Primary Use Case
+      options:
+        - "All Users"
+        - "Home / Daily Router Use"
+        - "Multi-Router / Network Admin"
+        - "Travel & Privacy"
+    validations:
+      required: true
+
+  - type: textarea
+    id: context
+    attributes:
+      label: Additional Context
+      description: OpenWrt® version, VPN provider, or hardware constraints (e.g., 16 MB flash) if relevant.

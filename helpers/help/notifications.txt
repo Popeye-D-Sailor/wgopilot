@@ -1,0 +1,41 @@
+==========================================
+ HELP: Push Notifications & Alerts
+==========================================
+ SUMMARY:
+   * 5 Push Channels + Peer Broadcast:
+     - ntfy.sh™ [Free, No Account, App]
+     - Discord® [Free, Webhook, App]
+     - Telegram® [Free, Bot API, App]
+     - Webhook  [Free, Custom JSON]
+     - Email    [SMTP/SMTPS, Multi 'To:',
+                 RFC-2045 MIME attach,
+                 System Gateway sender]
+     - 👥 Peer Broadcast [P] (Server)
+   * Two-Tier Notification Architecture:
+     1) External Push + In-App HUD:
+        Unplanned failovers, protocol
+        fallbacks (WireGuard® <->
+        OpenVPN®), WAN outages, Data Cap
+        80%/100%, Port Forward expiry,
+        Cold Boot Guard, Remote Guard,
+        Key Rotation, Updates,
+        SYSTEM_HEALTH (15m daemon restart
+        & >=90% storage, 6h cooldown), &
+        optional Inbound Peer Connect.
+     2) In-App Flight Recorder Only:
+        Routine schedules (TOD_ROTATION,
+        FLIGHT_SCHEDULE, DEVICE_BEDTIME).
+   * 👥 Server-User Broadcast [P]:
+     Separate channel for Inbound Server
+     peers (REMOTE_GUARD, WAN_OUTAGE,
+     SERVER_STATUS; zero admin telemetry).
+   * Direct Alert Help Links:
+     Every alert links straight to its
+     entry in docs/NOTIFICATIONS.md
+     (26 events; hidden in Cover Mode).
+
+ TIPS:
+   * Configure in #/notifications or
+     Option 9 -> 4 (H Digest, P Peers)
+   * CLI: wgopilot notify test|on|off
+==========================================

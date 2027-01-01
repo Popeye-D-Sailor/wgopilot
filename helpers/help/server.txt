@@ -1,0 +1,35 @@
+==========================================
+ HELP: Inbound VPN Server (Remote)
+==========================================
+ SUMMARY:
+   * 4-Door Inbound Travel Server:
+     - Door 1: WG UDP :51821 (10.10.10/24)
+     - Door 2: WG Stealth UDP :443->51821
+     - Door 3: OVPN TCP :443->11940
+     - Door 4: OVPN Fast UDP :1194
+       (prio 988/991 Double-Hop PBR).
+   * 6-Topology WAN/IPv6 & 7-Prov DDNS:
+     Physical WAN IPv4/IPv6 GUA probe,
+     [IPv6]:Port, + 7 DDNS (duckdns,
+     noip, dynu, cloudflare, freedns,
+     custom_url, openwrt_ddns).
+   * Travel Guardrails & Split-Tunnel:
+     Active session Self-Lockout Guard +
+     per-peer Split-Tunnel & Inspector.
+   * CGNAT Mesh Backup (No Port Fwd):
+     Tailscale® or ZeroTier® in Remote
+     Guard (13) under Cabin Seal.
+
+ KEY CONTROLS:
+   * 1: Start/Stop   2: Add Peer
+   * 3: Show QR      7: DDNS Endpoint
+   * 10: Double-Hop 11-12: Pause/S2S
+   * 13: Away Mode   R: Rename Client
+   * V: Verify 4 Travel Doors
+   * D/W/T/N: Iso / WoL / OVPN / Alerts
+   * Access: Cockpit Option 6 (or [I])
+   * CLI: wgopilot server --test-doors
+------------------------------------------
+OpenWrt® (SPI, Inc.) & LuCI (Apache)
+WireGuard® (Donenfeld) | OpenVPN® (Inc.)
+==========================================

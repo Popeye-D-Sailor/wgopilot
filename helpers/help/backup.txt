@@ -1,0 +1,32 @@
+==========================================
+ HELP: Backup & Cross-Device Restore
+==========================================
+ SUMMARY:
+   * Full Config Snapshots (.tar.gz):
+     Saves .tar.gz or AES-256 encrypted
+     .tar.gz.enc snapshots in
+     /etc/wgopilot/backups/.
+   * .bak Auto-Rollback Separation:
+     Auto-saved .bak files (/etc/config/
+     network only) live in a collapsible
+     section apart from full snapshots.
+   * Timestamped Travel Capsule:
+     sys-gateway-diag-YYYYMMDD-HHMM.bin
+     with RFC-2045 MIME email attach.
+   * Cross-Device Safe Restore:
+     Checks router board_name. If moving
+     to a new model, preserves target
+     network, firewall & DHCP files and
+     rebinds Vault keys automatically.
+   * Staged Rollback Protection:
+     Validates archive in RAM first and
+     saves pre_restore_network.bak plus
+     a rollback tarball before apply.
+
+ TIPS:
+   * Always save a snapshot before any
+     router firmware upgrade.
+   * Press 'J' for Related tools.
+   * Access: Cockpit Option 8 -> 6.
+   * CLI: wgopilot -b
+==========================================

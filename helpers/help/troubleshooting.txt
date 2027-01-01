@@ -1,0 +1,54 @@
+==========================================
+ HELP: Troubleshooting (Symptom -> Fix)
+==========================================
+ 1. BANK / STREAMING SITE BLOCKED:
+    Cause: Site blocks shared VPN IPs.
+    Fix:   Split-Tunneling (Menu 5).
+           Add device or domain bypass,
+           or run Wizard 4 -> 1.
+           CLI: wgopilot bypass add <dom>
+
+ 2. INBOUND SERVER BEHIND DOUBLE-NAT:
+    Cause: ISP modem sits ahead of router.
+    Fix:   Forward UDP 51821 on ISP modem
+           to router WAN IP, or turn on
+           UPnP in Remote Guard (6 -> 13).
+
+ 3. CELLULAR / STARLINK CGNAT (NO PORTS):
+    Cause: Carrier shares public IPv4.
+    Fix:   Use Tailscale® or ZeroTier®
+           Mesh in Remote Guard:
+           Menu 6 -> 13 -> 4 / 5 / 6.
+
+ 4. PAGES STALL OR SLOW VPN SPEED:
+    Cause: Packet fragmentation or slow
+           gate / CPU bottleneck.
+    Fix:   Run MTU Prober (7 -> 10) &
+           Bottleneck (7 -> 9) / Ping
+           (7 -> 4) or wgopilot mtu auto.
+
+ 5. HOTEL / AIRPORT BLOCKS UDP:
+    Cause: Strict Wi-Fi blocks UDP ports.
+    Fix:   Run Restricted Wi-Fi Wizard
+           (4 -> 6) or Stealth TCP :443
+           OpenVPN® (O -> 3 or 4 -> 7).
+           For dial-home: enable Inbound
+           OVPN Server (6 -> T) TCP :443.
+
+ 6. CAPTIVE PORTAL LOGIN PAGE BLOCKED:
+    Cause: Cabin Seal blocks portal page.
+    Fix:   Open unified Pause / Portal
+           Assist modal on #/cockpit,
+           press J in CLI, or run
+           wgopilot --captive.
+
+ 7. AUTO-FIX ROUTER CONFIG / DRIFT:
+    Cause: Firmware update, UCI drift,
+           or gl_dns / tor / gl_ipv6.
+    Fix:   Run 12-Point Auto-Doctor:
+           Menu 7 -> 1 (or CLI:
+           wgopilot doctor --fix).
+------------------------------------------
+OpenWrt® (SPI, Inc.) & LuCI (Apache)
+WireGuard® (Donenfeld) | OpenVPN® (Inc.)
+==========================================

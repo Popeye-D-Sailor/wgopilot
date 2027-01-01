@@ -1,0 +1,33 @@
+==========================================
+ HELP: Complete System Uninstall
+==========================================
+ SUMMARY:
+   * Total Router Restoration:
+     Restores your router to its stock,
+     pre-wgopilot networking state.
+   * Pre-Install Network Backup:
+     Optionally restores network config
+     from pre-installation snapshot.
+   * Native Firewall Restoration:
+     Re-enables native LAN->WAN forward,
+     removes VPN zone, & drops bypass.
+   * Selective Package Removal:
+     Prompts for each package installed
+     by wgopilot; restores dnsmasq if
+     dnsmasq-full is uninstalled.
+   * Secret Vault Key Removal:
+     Best-effort file overwrite &
+     flash-balloon pass on Vault keys
+     (NAND/NOR flash wear-leveling may
+     retain blocks; full factory reset
+     recommended for max assurance).
+
+ TIPS:
+   * Zero-residue removal of Web UI,
+     LuCI app, sysctl, nftables, cron,
+     hotplug scripts, & upgrade hooks.
+   * Supports '-y' flag for unattended
+     removal; keeps non-wgopilot UCI.
+   * CLI: wgopilot --uninstall
+==========================================
+
